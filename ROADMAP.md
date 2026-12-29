@@ -59,7 +59,7 @@ $0 for everything above except the optional code signing (~$10/month or more).
 - Git: local repo on `main`, commit name `pr4xis` (set for this repo only), first commit 976d00f
   (26 files). `.gitignore` keeps out the database and backups, settings, log, typed names,
   recordings (410 MB) and data\.
-- GitHub CLI 2.108 installed with winget (free). Waiting for Jason to run `gh auth login` himself.
+- GitHub CLI 2.108 installed with winget (free). Jason logged in himself (`gh auth login`, normal window).
 
 ## Next Session Start Here
 0. Done Dec 29: private repo https://github.com/jasonaw521/maple-inventory (branch `main`,
