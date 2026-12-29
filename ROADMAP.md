@@ -52,7 +52,18 @@ overlay over the game. Jason wants to share it with friends later, maybe from a 
 ## Cost
 $0 for everything above except the optional code signing (~$10/month or more).
 
+## Done Dec 29
+- Website question: the app can't run as a website. Browsers can't watch the game screen, catch F8
+  over the game or draw over it. A site is only useful as a download page (GitHub Pages + Releases,
+  free).
+- Git: local repo on `main`, commit name `pr4xis` (set for this repo only), first commit 976d00f
+  (26 files). `.gitignore` keeps out the database and backups, settings, log, typed names,
+  recordings (410 MB) and data\.
+- GitHub CLI 2.108 installed with winget (free). Waiting for Jason to run `gh auth login` himself.
+
 ## Next Session Start Here
+0. If `gh auth status` says logged in: create the **private** repo
+   (`gh repo create maple-inventory --private --source . --push`) after Jason OKs the name.
 1. Jason picks: (a) git now, then (b) the robustness pass (edge-flipped tooltips, screen check), then
    (c) packaging. Recommended: a + b together, then c.
 2. Before building the edge-flip handling, record a few hovers with the inventory near the right and
