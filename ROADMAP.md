@@ -1,0 +1,59 @@
+# Roadmap: what next, and getting it ready to share (v1, Dec 29, 2026)
+
+Where things stand: a scan reads Deco items live with 0 wrong names in testing. It checks names against
+the item list, handles untradeable items, two-line names and sparkle effects, and shows a dark
+overlay over the game. Jason wants to share it with friends later, maybe from a website.
+
+## Recommended order
+1. **Version control (do first, ~15 min).** The project isn't a git repository yet, so there's no
+   history or undo if an edit goes wrong, and nothing to share from. `git init` locally, with a
+   `.gitignore` for personal data (`inventory.db`, backups, `settings.json`, `app.log`,
+   `recordings\`, `glyphs\typed*.json`, `data\osms\`). Optional: a private GitHub repo (free).
+2. **Robustness pass: things friends would hit that Jason works around today.**
+   - Tooltip flipped near the screen's right or bottom edge: not handled (biggest gap).
+   - Different screen setups: the reader is pixel-exact for 1920x1080 game resolution with UI Size
+     "Ideal". Detect anything else at F8 and say so clearly instead of failing quietly.
+   - Scrolling more than a page at once: the scan can't link the views. Show a clearer hint in the
+     overlay.
+   - Other tabs (Use/Etc) with stack counts: out of scope unless friends want them.
+3. **Packaging for friends.**
+   - One `.exe` built with PyInstaller (free), so friends don't need Python. It still asks for admin,
+     because the game hides F8 otherwise. The overlay, item list and reader all go in the exe.
+   - Personal data moves to `%APPDATA%\MapleInventory` (database, settings, log), so the exe folder
+     stays clean and updates don't overwrite anyone's inventory.
+   - A first-run screen: what the app does and doesn't do (screen pixels only, no game input), the
+     screen check from step 2, and the ToS note below.
+   - Don't ship: Jason's recordings, database, typed names or settings.
+4. **Website (optional).** A GitHub Pages site plus GitHub Releases for downloads (free).
+   - No Nexon logos or artwork; state "unofficial, not affiliated with Nexon".
+   - Keep the OSMS credit line (CC BY 4.0).
+5. **Later features.** CSV export; an inventory value / sell sheet, needing a market data source whose
+   terms allow it (MeowDB with permission?); a history chart.
+
+## Things to decide or know before sharing
+- **Nexon's terms.** Nexon bans "unauthorized third-party software" and says it may scan for
+  prohibited programs. The written rule targets software that modifies the game or user experience.
+  A screen-only reader is arguably outside it, but Nexon hasn't said so, and other fan overlays say
+  the same ("we can't promise how Nexon sees it"). Friends should know this before they install it.
+  For certainty, ask Nexon Player Support.
+  - This app's safeguards: screen pixels only, no memory or file access, no input to the game,
+    captures only between F8 presses.
+  - Watch-outs: it runs as admin and polls the keyboard, which an anti-cheat might notice.
+- **Windows warnings.** An unsigned exe makes Windows SmartScreen show "Windows protected your PC" at first.
+  Friends click "More info → Run anyway". Code signing removes that, but **costs money**: roughly
+  $10/month (Azure Trusted Signing) to $100–400/year (certificates). Optional.
+- **The reader's letters** come from the game's font. Shipping the learned letter pictures is a small
+  grey area. Alternative: friends' copies learn from scratch, with more typing at first.
+
+## Assumptions
+- Friends play the same way: Classic World, Windows, 1920x1080, UI Size Ideal, Deco tab.
+- Free hosting (GitHub) is enough. No server, no accounts, nothing sent to Jason.
+
+## Cost
+$0 for everything above except the optional code signing (~$10/month or more).
+
+## Next Session Start Here
+1. Jason picks: (a) git now, then (b) the robustness pass (edge-flipped tooltips, screen check), then
+   (c) packaging. Recommended: a + b together, then c.
+2. Before building the edge-flip handling, record a few hovers with the inventory near the right and
+   bottom screen edges (the recorder or a scan saves them to recordings\misses\).

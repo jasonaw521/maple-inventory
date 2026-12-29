@@ -1,0 +1,23 @@
+# Personal data: never commit
+inventory.db
+inventory*.db
+inventory.backup-*.db
+settings.json
+app.log
+glyphs/typed.json
+glyphs/typed.backup-*.json
+
+# Game recordings and screenshots (410+ MB, personal; tests that use them run locally)
+recordings/
+
+# Downloaded item list (re-downloaded at start-up; names are (c) Nexon)
+data/
+
+# Python / tooling
+__pycache__/
+*.pyc
+*.part
+.venv/
+build/
+dist/
+*.spec
