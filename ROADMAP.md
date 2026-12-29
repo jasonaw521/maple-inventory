@@ -62,9 +62,9 @@ $0 for everything above except the optional code signing (~$10/month or more).
 - GitHub CLI 2.108 installed with winget (free). Waiting for Jason to run `gh auth login` himself.
 
 ## Next Session Start Here
-0. If `gh auth status` says logged in: create the **private** repo
-   (`gh repo create maple-inventory --private --source . --push`) after Jason OKs the name.
-1. Jason picks: (a) git now, then (b) the robustness pass (edge-flipped tooltips, screen check), then
-   (c) packaging. Recommended: a + b together, then c.
+0. Done Dec 29: private repo https://github.com/jasonaw521/maple-inventory (branch `main`,
+   gh logged in as jasonaw521, HTTPS + gh credential helper). Commit and push after each change.
+1. Next: (b) the robustness pass (edge-flipped tooltips is low priority to Jason, screen check), then
+   (c) packaging.
 2. Before building the edge-flip handling, record a few hovers with the inventory near the right and
    bottom screen edges (the recorder or a scan saves them to recordings\misses\).
