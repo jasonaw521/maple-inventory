@@ -231,6 +231,43 @@ explainable:
   - Offscreen UI check with fake prices and temp files only (suggestions, grouped category,
     risk filter, sold with price, double-click link, delete prices): passed.
 
+## Built Dec 30 (later): mesos.watch as the main source, plus Type, Season and Action
+- **Jason upgraded to mesos.watch Merchant.**
+  - API: `https://api.mesos.watch/v1/prices?ids=…` (batched) and `/v1/items/<id>/listings`.
+  - Auth: Bearer token.
+  - Limits: 60 a minute per token, 1,000 market calls a day per account. Remaining calls come
+    in the headers (`X-RateLimit-Daily-Remaining`).
+- **What /prices returns per item:** typical (30 days), sales_30d, listings, stores, channels,
+  cheapest_unit plus where (channel, room, owner), newest_seen_at. World: windia.
+- **Listings return:** unit price, channel, room, owner, shop title, listed_at, and more.
+- **Token:** saved with Windows DPAPI in `mesos_token.bin` (gitignored) via `secret_store.py`,
+  and entered in Scan & settings. The token Jason shared in chat on Dec 30 should be revoked
+  and replaced.
+- **market.py:**
+  - `fetch_mesos`: 50 ids per call, at most one call every 15 min.
+  - `listings`: shown only, never stored.
+  - `check_token`.
+  - `latest()` prefers mesos.watch and fills in the 7-day trend, range and link from
+    meso.watch. `premium` = cheapest ask vs 30-day typical.
+  - Seller names and locations are never stored.
+- **portfolio.py:**
+  - `slot_type` from the game id prefix. Matches MesoWatch's `cashSlot` (Overall checked).
+  - `season_of`: a tag wins, otherwise a guess from the name.
+  - `season_ending`: warns from 21 days before to 10 days after; winter ends Jan 10.
+  - `action`: Sell now (hot ≥ +25% or season ending, and sells easily: 30+ sales in 30 days
+    or liquidity high), Sell spare, Watch (≤ −15%), Hold, Keep.
+- **app.py:**
+  - New columns: Type, Lowest ask, Trend (vs 30d, or 7d), Action (with reasons in the
+    tooltip; Sell / Buy zone once 7 days are logged), Season.
+  - Listings window.
+  - Token box (Save checks the token first), plus the option "Also use MesoWatch".
+- **Tests:** test_market ALL OK (now also batching, token errors, source preference, listings,
+  type, season, action); test_scan 0 wrong, 0 problems; test_names ALL OK. Offscreen UI
+  check passed.
+- **Still unknown:** mesos.watch's terms on storing data. Jason to paste them. Until then the
+  app follows the same limits as for MesoWatch: owned items only, one daily snapshot, kept
+  locally, deletable.
+
 ## Next Session Start Here
 1. **mesos.watch:** Jason reads https://mesos.watch/plans, /api and /terms in his browser, or
    pastes them here. Decide only once these are known:

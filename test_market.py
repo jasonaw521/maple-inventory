@@ -87,7 +87,7 @@ def main():
            "first_seen": "2026-10-01 10:00:00"}
     check("2 copies, falling, no category, long held",
           portfolio.risk_flags({**old, "name": "Dark Seraphim"}, prices, 2, today),
-          ["2 copies", "falling -22% (7d)", "no category", "held 90 days"])
+          ["2 copies", "falling -22%", "no category", "held 90 days"])
     check("flip without price paid, no market price",
           portfolio.risk_flags({**old, "name": "Nope", "category": "flip"}, prices, 1, today),
           ["no market price", "price paid missing"])
@@ -145,18 +145,109 @@ def main():
         check("1 day logged: no zone yet", market.signal(p)[0], "")
         for d, typical in enumerate([1.0, 1.2, 1.4, 1.3, 1.1, 1.0, 1.6, 2.4]):   # day 0: 2.2m
             day = t0 + timedelta(days=d + 1)
-            market.save(con, {"Dark Seraphim": result("Dark Seraphim", typical * 1e6, 3)}, day)
+            market.save(con, {"Dark Seraphim": market.from_mesowatch(
+                result("Dark Seraphim", typical * 1e6, 3))}, day)
         p = market.latest(con, t0 + timedelta(days=8))["Dark Seraphim"]
         check("days in the log", len(p["history"]), 9)
         check("at the top of its range: sell zone", market.signal(p)[0], "Sell zone")
-        market.save(con, {"Dark Seraphim": result("Dark Seraphim", 1.05e6, -20)},
-                    t0 + timedelta(days=9))
+        market.save(con, {"Dark Seraphim": market.from_mesowatch(
+            result("Dark Seraphim", 1.05e6, -20))}, t0 + timedelta(days=9))
         p = market.latest(con, t0 + timedelta(days=9))["Dark Seraphim"]
         check("near the bottom: buy zone", market.signal(p)[0], "Buy zone")
-        check("trend words", market.trend_text({"trend7d": -22}), "-22% falling")
+        check("trend words", market.trend_text({"trend7d": -22}), "-22% (7d) falling")
         check("delete all removes every row", market.delete_all(con) > 0
               and not market.latest(con), True)
         con.close()
+
+    print("mesos.watch (faked, offline):")
+    with tempfile.TemporaryDirectory() as folder:
+        con = db.connect(Path(folder) / "t.db")
+        calls = []
+
+        def mesos(url, headers):
+            calls.append((url, headers["Authorization"]))
+            ids = [int(x) for x in url.split("ids=", 1)[1].split(",")]
+            rows = [{"item_id": i, "name": f"item {i}", "typical": 100_000 + i % 1000,
+                     "sales_30d": 3827, "listings": 44, "stores": 33,
+                     "cheapest_unit": 144_000 + i % 1000, "newest_seen_at": 1798618024}
+                    for i in ids if i != 1000099]                  # 1000099: no data
+            return json.dumps({"items": rows}).encode(), {"X-RateLimit-Daily-Remaining": "997"}
+        wanted = {f"Item {k}": 1000000 + k for k in range(120)}
+        wanted["Item 5 copy"] = 1000005                            # two names, one id
+        found, left = market.fetch_mesos(wanted, "mw_x", mesos, pause=0)
+        check("batched: calls for 120 ids", len(calls), 3)
+        check("token sent as Bearer", calls[0][1], "Bearer mw_x")
+        check("calls left read from headers", left, 997)
+        check("same id, both names priced", (found["Item 5"]["typical"],
+                                             found["Item 5 copy"]["typical"]), (100_005, 100_005))
+        check("id without data = None", found["Item 99"], None)
+        t0 = datetime(2026, 12, 30, 9, 0)
+        check("saved", market.save(con, found, t0, source=market.MESOS), (120, 1, 0))
+        check("mesos due after 10 min: none",
+              market.due(con, ["Item 1"], t0 + timedelta(minutes=10), market.MESOS), [])
+        check("mesos due after 16 min: again",
+              market.due(con, ["Item 1"], t0 + timedelta(minutes=16), market.MESOS), ["Item 1"])
+        market.save(con, {"Item 1": market.from_mesowatch(result("Item 1", 90_000, -22))}, t0)
+        p = market.latest(con, t0)["Item 1"]
+        check("mesos.watch preferred, trend + link from MesoWatch",
+              (p["source"], p["typical"], p["trend7d"], p["url"] is not None),
+              ("mesos.watch", 100_001, -22, True))
+        check("premium: cheapest vs typical", round(p["premium"]), 44)
+        check("trend text uses the premium", market.trend_text(p), "+44% vs 30d rising")
+
+        def broken(url, headers):
+            raise RuntimeError("HTTP 401: invalid token")
+        found, left = market.fetch_mesos({"Item 1": 1000001}, "bad", broken, pause=0)
+        check("bad token: error kept, not stored", market.save(con, found, t0, market.MESOS),
+              (0, 0, 1))
+
+        def listing_api(url, headers):
+            return json.dumps({"listings": [
+                {"unit_price": 249_999, "channel": 9, "room": 7, "owner": "A", "title": "x",
+                 "listed_at": 1798561688},
+                {"unit_price": 240_000, "channel": 8, "room": 4, "owner": "B", "title": "y",
+                 "listed_at": 1798615493}]}).encode()
+        rows = market.listings(1057179, "mw_x", listing_api)
+        check("listings cheapest first", [r["price"] for r in rows], [240_000, 249_999])
+        check("delete one source only", (market.delete_all(con, market.MESOWATCH) > 0,
+                                         market.latest(con, t0)["Item 2"]["source"]),
+              (True, "mesos.watch"))
+        con.close()
+
+    print("Type, season and action:")
+    check("hat id", portfolio.slot_type(1007145), "Hat")
+    check("overall id", portfolio.slot_type(1057179), "Overall")
+    check("shoes id", portfolio.slot_type(1077059), "Shoes")
+    check("no id", portfolio.slot_type(None), "")
+    check("Santa Girl Overall: winter guess",
+          portfolio.season_of({"name": "Santa Girl Overall"}), ("Winter holidays", "guess"))
+    check("tag wins", portfolio.season_of({"name": "Santa Beard", "tags": "valentine"}),
+          ("Valentine", "tag"))
+    check("'no season' tag", portfolio.season_of({"name": "Santa Beard", "tags": "no season"}),
+          ("", ""))
+    check("Black Cat Beanie: no season", portfolio.season_of({"name": "Black Cat Beanie"}),
+          ("", ""))
+    dec30 = datetime(2026, 12, 30)
+    check("winter ends in 11 days (Jan 10)",
+          portfolio.season_ending("Winter holidays", dec30), 11)
+    check("summer not near", portfolio.season_ending("Summer", dec30), None)
+    owned = {"name": "Black Cat Beanie", "status": "owned", "category": "pure"}
+    hot = {"typical": 163_000, "premium": 44, "sales_30d": 3827}
+    check("asking +44%, sells easily: Sell now",
+          portfolio.action(owned, hot, 1, dec30)[0], "Sell now")
+    calm = {"typical": 100_000, "premium": 3, "sales_30d": 900}
+    check("steady, 2 copies: Sell spare", portfolio.action(owned, calm, 2, dec30)[0],
+          "Sell spare")
+    check("steady, 1 copy: Hold", portfolio.action(owned, calm, 1, dec30)[0], "Hold")
+    check("falling: Watch", portfolio.action(owned, {**calm, "premium": -20}, 1, dec30)[0],
+          "Watch")
+    check("winter item near season end: Sell now", portfolio.action(
+        {**owned, "name": "Snowman Padded Jacket"}, calm, 1, dec30)[0], "Sell now")
+    check("thin market: Hold with a note", portfolio.action(
+        owned, {**hot, "sales_30d": 4}, 1, dec30), ("Hold",
+        "cheapest listing +44% vs 30-day typical; 4 sales in 30 days; "
+        "few sales: may take time to sell"))
+    check("keep", portfolio.action({**owned, "category": "keep"}, hot, 3, dec30)[0], "Keep")
 
     print("Database:")
     with tempfile.TemporaryDirectory() as folder:

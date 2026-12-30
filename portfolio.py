@@ -95,8 +95,9 @@ def risk_flags(item, prices, copies, today=None):
     price = prices.get(item["name"])
     if copies > 1:
         flags.append(f"{copies} copies")
-    if price and price.get("trend7d") is not None and price["trend7d"] <= FALLING_TREND:
-        flags.append(f"falling {price['trend7d']:+.0f}% (7d)")
+    move = momentum(price)
+    if move is not None and move <= FALLING_TREND:
+        flags.append(f"falling {move:+.0f}%")
     if not price or price.get("typical") is None:
         flags.append("no market price")
     elif price.get("stale_hours", 0) > STALE_PRICE_HOURS:
@@ -109,6 +110,133 @@ def risk_flags(item, prices, copies, today=None):
     if held is not None and held >= LONG_HELD_DAYS and category in (None, "pure"):
         flags.append(f"held {held} days")
     return flags
+
+
+def momentum(price):
+    """% used for rising / falling: cheapest listing vs 30-day typical (mesos.watch),
+    else the 7-day trend (meso.watch), else None."""
+    if not price:
+        return None
+    return price["premium"] if price.get("premium") is not None else price.get("trend7d")
+
+
+# ---------- Item type (from the game item id) ----------
+# Equipment ids start with the slot: 100 hat, 101 face, 102 eye, 103 earrings, 104 top,
+# 105 overall, 106 bottom, 107 shoes, 108 gloves, 109 shield, 110 cape, 111 ring,
+# 112 pendant, 170 weapon (cash), 180-181 pet equipment. Checked Dec 30 against the
+# Deco scan (beanies 100, lips 101, eye patch 102, earrings 103, jackets 104, Santa Girl
+# Overall 105 = MesoWatch's cashSlot "Overall", slippers 107).
+SLOT_PREFIXES = {100: "Hat", 101: "Face", 102: "Eye", 103: "Earrings", 104: "Top",
+                 105: "Overall", 106: "Bottom", 107: "Shoes", 108: "Gloves", 109: "Shield",
+                 110: "Cape", 111: "Ring", 112: "Pendant", 170: "Weapon", 180: "Pet equip",
+                 181: "Pet equip"}
+
+
+def slot_type(game_id):
+    if not game_id:
+        return ""
+    game_id = int(game_id)
+    if 1000000 <= game_id < 2000000:
+        return SLOT_PREFIXES.get(game_id // 10000, "Equip")
+    return {2: "Use", 3: "Set-up", 4: "Etc", 5: "Cash"}.get(game_id // 1000000, "")
+
+
+# ---------- Seasons ----------
+# name words -> season; "ends" = month, day when its items usually start to drop.
+SEASONS = {
+    "Winter holidays": {"words": ("christmas", "santa", "xmas", "snowman", "snow", "rudolph",
+                                  "reindeer", "padded", "knitted", "winter", "mitten",
+                                  "earmuff", "holiday", "gingerbread"), "ends": (1, 10)},
+    "Valentine": {"words": ("valentine", "cupid", "heartbreaker", "love"), "ends": (2, 15)},
+    "Easter": {"words": ("easter", "bunny", "egg"), "ends": (4, 25)},
+    "Summer": {"words": ("summer", "beach", "swim", "surf", "tropical", "bikini"),
+               "ends": (9, 1)},
+    "Halloween": {"words": ("halloween", "pumpkin", "ghost", "witch", "zombie", "skull",
+                            "jack-o"), "ends": (11, 3)},
+}
+SEASON_WARN_BEFORE, SEASON_WARN_AFTER = 21, 10     # days around "ends" to warn
+
+
+def season_of(item):
+    """(season, "tag" / "guess" / ""): a season typed in Tags wins over a guess
+    from the item name."""
+    tags = [t.strip().lower() for t in (item.get("tags") or "").split(",") if t.strip()]
+    for season in SEASONS:
+        if season.lower() in tags or season.split()[0].lower() in tags:
+            return season, "tag"
+    if "no season" in tags:
+        return "", ""
+    words = item.get("name", "").lower().replace("-", " ").split()
+    for season, info in SEASONS.items():
+        if any(w in words or (" " in w and w in item.get("name", "").lower())
+               for w in info["words"]):
+            return season, "guess"
+    return "", ""
+
+
+def season_ending(season, today=None):
+    """Days until the season's usual drop (negative = days since), if within the
+    warning window, else None."""
+    if not season:
+        return None
+    today = (today or datetime.now()).date()
+    month, day = SEASONS[season]["ends"]
+    best = None
+    for year in (today.year - 1, today.year, today.year + 1):
+        delta = (datetime(year, month, day).date() - today).days
+        if -SEASON_WARN_AFTER <= delta <= SEASON_WARN_BEFORE:
+            best = delta if best is None or abs(delta) < abs(best) else best
+    return best
+
+
+# ---------- Action (sell now / spare / watch / hold) ----------
+HOT_MOVE = 25            # % above usual (premium or 7-day trend) that counts as hot
+LIQUID_SALES = 30        # 30-day sales that count as easy to sell (mesos.watch)
+
+
+def liquid(price):
+    if not price:
+        return False
+    if price.get("sales_30d") is not None:
+        return price["sales_30d"] >= LIQUID_SALES
+    return price.get("liquidity") == "high"
+
+
+def action(item, price, copies, today=None):
+    """(label, reason) for an owned item, from today's data (works before the own
+    log has 7 days). Labels: Sell now, Sell spare, Watch, Hold, Keep, ""."""
+    if item.get("status") != "owned":
+        return "", ""
+    if category_of(item) == "keep":
+        return "Keep", "category Keep"
+    if not price or price.get("typical") is None:
+        return "", "no market price"
+    reasons = []
+    move = momentum(price)
+    season, _ = season_of(item)
+    ending = season_ending(season, today)
+    easy = liquid(price)
+    if price.get("premium") is not None:
+        reasons.append(f"cheapest listing {price['premium']:+.0f}% vs 30-day typical")
+    elif price.get("trend7d") is not None:
+        reasons.append(f"{price['trend7d']:+.0f}% in 7 days")
+    if price.get("sales_30d") is not None:
+        reasons.append(f"{price['sales_30d']:,} sales in 30 days")
+    if ending is not None:
+        reasons.append(f"{season} items usually drop " +
+                       (f"in {ending} days" if ending >= 0 else f"(since {-ending} days)"))
+    if copies > 1:
+        reasons.append(f"{copies} copies")
+    hot = move is not None and move >= HOT_MOVE
+    if easy and (hot or ending is not None):
+        return "Sell now", "; ".join(reasons)
+    if easy and copies > 1:
+        return "Sell spare", "; ".join(reasons)
+    if move is not None and move <= FALLING_TREND:
+        return "Watch", "; ".join(reasons + ["falling: sell soon or wait for a rebound"])
+    if not easy:
+        reasons.append("few sales: may take time to sell")
+    return "Hold", "; ".join(reasons)
 
 
 def copies_by_name(items):

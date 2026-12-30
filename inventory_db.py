@@ -24,6 +24,7 @@ EDITABLE = ("price_paid", "acquired", "source", "notes", "tags")
 DETAIL_FIELDS = EDITABLE + ("category",)       # a copy with any of these set is "detailed"
 NEW_ITEM_COLUMNS = {"game_id": "INTEGER", "category": "TEXT", "tags": "TEXT",
                     "sold_price": "REAL", "sold_at": "TEXT"}
+NEW_PRICE_COLUMNS = {"sales_30d": "INTEGER", "listings": "INTEGER", "cheapest": "REAL"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS items (
@@ -85,6 +86,9 @@ CREATE TABLE IF NOT EXISTS prices (
     trend7d REAL,
     liquidity TEXT,
     snapshot_at TEXT,
+    sales_30d INTEGER,
+    listings INTEGER,
+    cheapest REAL,
     PRIMARY KEY (name, source, day)
 );
 """
@@ -102,6 +106,10 @@ def connect(path=DB_FILE):
     for column, kind in NEW_ITEM_COLUMNS.items():   # databases made by earlier versions
         if column not in columns:
             con.execute(f"ALTER TABLE items ADD COLUMN {column} {kind}")
+    price_columns = {row["name"] for row in con.execute("PRAGMA table_info(prices)")}
+    for column, kind in NEW_PRICE_COLUMNS.items():
+        if column not in price_columns:
+            con.execute(f"ALTER TABLE prices ADD COLUMN {column} {kind}")
     con.commit()
     return con
 

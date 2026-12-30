@@ -21,3 +21,6 @@ __pycache__/
 build/
 dist/
 *.spec
+
+# API token (encrypted, but personal)
+mesos_token.bin

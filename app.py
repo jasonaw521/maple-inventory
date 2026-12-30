@@ -37,6 +37,7 @@ import market
 import marker
 import overlay
 import portfolio
+import secret_store
 import scanner
 import sounds
 import theme
@@ -44,17 +45,20 @@ import tooltip_reader as tr
 
 HERE = Path(__file__).resolve().parent
 LOG_FILE = HERE / "app.log"
-ITEM_COLUMNS = ["", "Name", "Tab", "Category", "Value", "Trend 7d", "Signal", "Profit",
-                "Price paid", "Days held", "Flags", "Status", "Date acquired", "Source", "Tags",
-                "Notes", "First seen", "Last seen", "In list"]
+ITEM_COLUMNS = ["", "Name", "Tab", "Type", "Category", "Value", "Lowest ask", "Trend", "Action",
+                "Profit", "Price paid", "Days held", "Season", "Flags", "Status", "Date acquired",
+                "Source", "Tags", "Notes", "First seen", "Last seen", "In list"]
 COL = {name: i for i, name in enumerate(ITEM_COLUMNS)}
 EDIT_FIELDS = {COL["Price paid"]: "price_paid", COL["Date acquired"]: "acquired",
                COL["Source"]: "source", COL["Tags"]: "tags", COL["Notes"]: "notes"}
-GROUP_COLUMNS = ["", "Name", "Tab", "Category", "Count", "Value each", "Total value", "Trend 7d",
-                 "Total paid", "Flags", "In list"]
+GROUP_COLUMNS = ["", "Name", "Tab", "Type", "Category", "Count", "Value each", "Total value",
+                 "Lowest ask", "Trend", "Action", "Season", "Total paid", "Flags", "In list"]
 GCOL = {name: i for i, name in enumerate(GROUP_COLUMNS)}
 CATEGORY_FILTERS = ["All categories"] + list(portfolio.CATEGORIES.values()) + ["No category"]
-PRICE_REFRESH_MS = 30 * 60 * 1000       # check every 30 min; each item at most every 4 h
+PRICE_REFRESH_MS = 15 * 60 * 1000       # mesos.watch: one batched call per 15 min at most;
+                                        # meso.watch: each item at most every 4 h
+ACTION_COLOURS = {"Sell now": theme.GOOD, "Sell spare": theme.ACCENT, "Watch": theme.WARN,
+                  "Sell zone": theme.GOOD, "Buy zone": theme.ACCENT}
 TICK_MS = 50
 LISTED_MARK = "\u2713"          # check mark: name is in the item list
 UNLISTED_MARK = "?"             # not in the list: new item, or a misread to check
@@ -186,13 +190,57 @@ def price_item(price, amount):
     """Value cell: number, tooltip with range and liquidity, link kept for double-click."""
     item = number_item(amount)
     if price:
-        item.setToolTip(f"Typical {portfolio.short_mesos(price.get('typical'))}, range "
-                        f"{portfolio.short_mesos(price.get('low'))} - "
-                        f"{portfolio.short_mesos(price.get('high'))}, liquidity "
-                        f"{price.get('liquidity') or '?'}\nFrom MesoWatch, looked up "
-                        f"{price.get('at', '?')[:16]}. Double-click to open {price.get('url')}")
+        lines = [f"Typical {portfolio.short_mesos(price.get('typical'))} "
+                 f"(from {price.get('source')}, {price.get('at', '?')[:16]})"]
+        if price.get("sales_30d") is not None:
+            lines.append(f"{price['sales_30d']:,} sales in 30 days, {price.get('listings') or 0} "
+                         f"listings now, cheapest {portfolio.short_mesos(price.get('cheapest'))}")
+        if price.get("low") is not None:
+            lines.append(f"MesoWatch range {portfolio.short_mesos(price.get('low'))} - "
+                         f"{portfolio.short_mesos(price.get('high'))}, liquidity "
+                         f"{price.get('liquidity') or '?'}")
+        if price.get("url"):
+            lines.append(f"Double-click to open {price['url']}")
+        item.setToolTip("\n".join(lines))
         item.setData(Qt.UserRole + 2, price.get("url"))
     return item
+
+
+def action_item(label, reason):
+    cell = text_item(label)
+    if reason:
+        cell.setToolTip(reason)
+    colour = ACTION_COLOURS.get(label)
+    if colour:
+        cell.setForeground(QBrush(QColor(colour)))
+    return cell
+
+
+def season_item(item):
+    season, how = portfolio.season_of(item)
+    cell = text_item(season)
+    if how == "guess":
+        font = QFont()
+        font.setItalic(True)
+        cell.setFont(font)
+        cell.setToolTip("Guessed from the name. Type the season (or 'no season') in Tags to "
+                        "set it.")
+    days = portfolio.season_ending(season)
+    if days is not None:
+        cell.setForeground(QBrush(QColor(theme.WARN)))
+        cell.setToolTip((cell.toolTip() + "\n" if cell.toolTip() else "") +
+                        (f"Season items usually drop in {days} days." if days >= 0 else
+                         f"Season ended {-days} days ago: prices usually drop."))
+    return cell
+
+
+def item_action(item, price, copies):
+    """Zone from the own 7-day log if there is one, else today's action."""
+    zone, why = market.signal(price) if item.get("status") == "owned" else ("", "")
+    label, reason = portfolio.action(item, price, copies)
+    if zone in ("Sell zone", "Buy zone"):
+        return zone, why + ("; " + reason if reason else "")
+    return label, reason
 
 
 def category_item(item_or_none, suggestion):
@@ -211,7 +259,7 @@ def category_item(item_or_none, suggestion):
 
 def trend_item(price):
     cell = text_item(market.trend_text(price))
-    t = (price or {}).get("trend7d")
+    t = market.momentum(price)
     if t is not None and t <= -10:
         cell.setForeground(QBrush(QColor(theme.BAD)))
     elif t is not None and t >= 10:
@@ -261,6 +309,7 @@ def refresh_items(state):
     widgets = state["widgets"]
     prices = state.get("prices", {})
     items = filtered_items(state)
+    copies = portfolio.copies_by_name(db.list_items(state["con"]))
     table = widgets["items"]
     state["loading"] = True
     table.setSortingEnabled(False)
@@ -285,6 +334,7 @@ def refresh_items(state):
             table.setItem(r, 0, icon)
             table.setItem(r, GCOL["Name"], text_item(name))
             table.setItem(r, GCOL["Tab"], text_item(tab_name))
+            table.setItem(r, GCOL["Type"], text_item(portfolio.slot_type(g["first"]["game_id"])))
             cats = g["categories"]
             if len(cats) == 1:
                 only = next(iter(cats))
@@ -298,7 +348,11 @@ def refresh_items(state):
             table.setItem(r, GCOL["Value each"], price_item(price, each))
             table.setItem(r, GCOL["Total value"],
                           price_item(price, None if each is None else each * len(g["ids"])))
-            table.setItem(r, GCOL["Trend 7d"], trend_item(price))
+            table.setItem(r, GCOL["Lowest ask"], number_item((price or {}).get("cheapest")))
+            table.setItem(r, GCOL["Trend"], trend_item(price))
+            table.setItem(r, GCOL["Action"], action_item(*item_action(
+                g["first"], price, copies.get(name, 1))))
+            table.setItem(r, GCOL["Season"], season_item(g["first"]))
             table.setItem(r, GCOL["Total paid"], number_item(g["paid"] or None))
             table.setItem(r, GCOL["Flags"], flags_item(g["flags"]))
             table.setItem(r, GCOL["In list"], mark_item(g["mark"]))
@@ -314,14 +368,16 @@ def refresh_items(state):
             table.setItem(r, 0, icon)
             price = prices.get(i["name"])
             amount, kind = portfolio.profit(i, prices)
-            label, reason = market.signal(price) if i["status"] == "owned" else ("", "")
             cells = {
                 "Name": text_item(i["name"]),
                 "Tab": text_item(i["tab"]),
+                "Type": text_item(portfolio.slot_type(i["game_id"])),
+                "Lowest ask": number_item((price or {}).get("cheapest")),
+                "Action": action_item(*item_action(i, price, copies.get(i["name"], 1))),
+                "Season": season_item(i),
                 "Category": category_item(i["category"], portfolio.suggest_category(i)),
                 "Value": price_item(price, portfolio.value(i, prices)),
-                "Trend 7d": trend_item(price),
-                "Signal": text_item(label),
+                "Trend": trend_item(price),
                 "Profit": number_item(amount, kind or None),
                 "Price paid": editable_number(number_item(i["price_paid"])),
                 "Days held": number_item(portfolio.days_held(i)),
@@ -335,8 +391,6 @@ def refresh_items(state):
                 "Last seen": text_item(i["last_seen"]),
                 "In list": mark_item(item_row_mark(state, i)),
             }
-            if reason:
-                cells["Signal"].setToolTip(reason)
             if amount is not None:
                 cells["Profit"].setForeground(QBrush(QColor(theme.GOOD if amount >= 0
                                                             else theme.BAD)))
@@ -445,58 +499,178 @@ def open_price_page(state, row, column):
         QDesktopServices.openUrl(QUrl(url))
 
 
-# ---------- Market prices (MesoWatch public API, see market.py) ----------
+# ---------- Market prices (mesos.watch with a token, plus meso.watch; see market.py) ----------
 def start_prices_refresh(state, by_hand=False):
-    """Look up owned items not checked in the last 4 hours, in the background."""
-    if not state["settings"].get("market_on", True):
+    """Look up owned items in the background: one batched mesos.watch call (if a
+    token is saved and the last call is 15+ min old), and meso.watch for items not
+    looked up there in 4 hours (7-day trend, link; or the price when mesos.watch
+    can't give one)."""
+    settings = state["settings"]
+    if not settings.get("market_on", True):
         if by_hand:
             set_status_text(state, "Market prices are turned off (Scan & settings).")
         return
     if state.get("prices_thread") and state["prices_thread"].is_alive():
         return
-    owned = sorted({i["name"] for i in db.list_items(state["con"]) if i["status"] == "owned"})
-    names = market.due(state["con"], owned)
-    if not names:
+    owned = [i for i in db.list_items(state["con"]) if i["status"] == "owned"]
+    names = sorted({i["name"] for i in owned})
+    token = state.get("token")
+    ids = {}
+    if token:
+        due = set(market.due(state["con"], names, source=market.MESOS))
+        ids = {i["name"]: i["game_id"] for i in owned if i["game_id"] and i["name"] in due}
+    use_free = settings.get("mesowatch_on", True) or not token
+    free = market.due(state["con"], names) if use_free else []
+    if not ids and not free:
         if by_hand:
-            set_status_text(state, "Prices are up to date (each item is looked up at most "
-                                   f"every {market.CACHE_HOURS} hours).")
+            set_status_text(state, "Prices are up to date (mesos.watch at most every "
+                                   f"{market.MESOS_CACHE_MINUTES} min, MesoWatch every "
+                                   f"{market.CACHE_HOURS} h per item).")
         return
-    set_status_text(state, f"Looking up {len(names)} price(s) on MesoWatch...")
+    set_status_text(state, "Looking up prices" + (f": {len(ids)} on mesos.watch" if ids else "")
+                    + (f"{',' if ids else ':'} {len(free)} on MesoWatch" if free else "") + "...")
 
     def work():
-        state["prices_report"] = market.fetch(names, stop=lambda: state.get("closing"))
+        report = {}
+        if ids:
+            report["mesos"] = market.fetch_mesos(ids, token, stop=lambda: state.get("closing"))
+        if free:
+            report["free"] = market.fetch(free, stop=lambda: state.get("closing"))
+        state["prices_report"] = report
 
     state["prices_thread"] = threading.Thread(target=work, daemon=True)
     state["prices_thread"].start()
 
 
 def finish_prices_refresh(state):
-    found, state["prices_report"] = state["prices_report"], None
-    have, missing, errors = market.save(state["con"], found)
+    report, state["prices_report"] = state["prices_report"], None
+    parts, failed = [], []
+    if "mesos" in report:
+        found, left = report["mesos"]
+        have, missing, errors = market.save(state["con"], found, source=market.MESOS)
+        state["mesos_left"] = left if left is not None else state.get("mesos_left")
+        parts.append(f"mesos.watch {have} found" + (f", {missing} without data" if missing else "")
+                     + (f", {errors} failed" if errors else "")
+                     + (f" ({left} calls left today)" if left is not None else ""))
+        failed += [r["error"] for r in found.values() if isinstance(r, dict) and "error" in r]
+    if "free" in report:
+        found = report["free"]
+        have, missing, errors = market.save(state["con"], found)
+        parts.append(f"MesoWatch {have} found" + (f", {missing} not listed" if missing else "")
+                     + (f", {errors} failed" if errors else ""))
+        failed += [r["error"] for r in found.values() if isinstance(r, dict) and "error" in r]
+    if failed:
+        log_error(f"prices: {len(failed)} lookup(s) failed, e.g. {failed[0]}")
     state["prices"] = market.latest(state["con"])
-    text = f"Prices: {have} found on MesoWatch"
-    if missing:
-        text += f", {missing} not listed there"
-    if errors:
-        text += f", {errors} failed (offline?)"
-        first = next(r["error"] for r in found.values() if isinstance(r, dict) and "error" in r)
-        log_error(f"prices: {errors} lookup(s) failed, e.g. {first}")
+    text = "Prices: " + "; ".join(parts)
     add_event(state, text)
-    set_status_text(state, text + ".")
+    set_status_text(state, text + ("." if not failed else f". Failed: {failed[0][:80]}"))
     refresh_items(state)
 
 
 def delete_market_data(state):
     answer = QMessageBox.question(
         state["window"], "Delete stored prices",
-        "Delete every price looked up from MesoWatch (the running log too)? Your own data "
-        "(price paid, sale prices) is kept.", QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        "Delete every stored market price from mesos.watch and MesoWatch (the running log "
+        "too)? Your own data (price paid, sale prices) is kept.",
+        QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
     if answer != QMessageBox.Yes:
         return
     removed = market.delete_all(state["con"])
     state["prices"] = {}
-    set_status_text(state, f"Deleted {removed} stored MesoWatch row(s).")
+    set_status_text(state, f"Deleted {removed} stored price row(s).")
     refresh_items(state)
+
+
+def token_status_text(state):
+    if not state.get("token"):
+        return "mesos.watch: no token saved (using the free MesoWatch API only)."
+    left = state.get("mesos_left")
+    return ("mesos.watch: token saved (encrypted)" +
+            (f", {left} market calls left today." if left is not None else "."))
+
+
+def save_token(state):
+    w = state["widgets"]
+    token = w["token"].text().strip()
+    if not token:
+        return
+    ok, info = market.check_token(token)
+    if not ok:
+        QMessageBox.warning(state["window"], "Token not accepted",
+                            f"mesos.watch didn't accept this token: {info}")
+        return
+    secret_store.save_token(token)
+    state["token"], state["mesos_left"] = token, info
+    w["token"].clear()
+    w["token_status"].setText(token_status_text(state))
+    set_status_text(state, "mesos.watch token saved (encrypted). Looking up prices...")
+    start_prices_refresh(state, by_hand=True)
+
+
+def remove_token(state):
+    answer = QMessageBox.question(state["window"], "Remove token",
+                                  "Remove the saved mesos.watch token from this PC?",
+                                  QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+    if answer != QMessageBox.Yes:
+        return
+    secret_store.forget_token()
+    state["token"] = None
+    state["widgets"]["token_status"].setText(token_status_text(state))
+
+
+def show_listings(state):
+    """Current Free Market listings for the selected item (mesos.watch, one call;
+    shown only, never stored)."""
+    ids = selected_any_ids(state)
+    items = {i["id"]: i for i in db.list_items(state["con"], show_removed=True)}
+    item = items.get(ids[0]) if ids else None
+    if item is None:
+        QMessageBox.information(state["window"], "Listings", "Select an item first.")
+        return
+    if not state.get("token"):
+        QMessageBox.information(state["window"], "Listings",
+                                "Listings need a mesos.watch token (Scan & settings).")
+        return
+    if not item["game_id"]:
+        QMessageBox.information(state["window"], "Listings",
+                                f"{item['name']} has no game id (not in the item list), so "
+                                "mesos.watch can't be asked for it.")
+        return
+    try:
+        rows = market.listings(item["game_id"], state["token"])
+    except Exception as error:
+        QMessageBox.warning(state["window"], "Listings", f"mesos.watch: {error}")
+        return
+    dialog = QDialog(state["window"])
+    dialog.setWindowTitle(f"Listings: {item['name']}")
+    dialog.resize(720, 460)
+    layout = QVBoxLayout(dialog)
+    price = state.get("prices", {}).get(item["name"]) or {}
+    layout.addWidget(QLabel(
+        f"<b>{item['name']}</b> &nbsp; {len(rows)} listing(s) now, cheapest first. "
+        f"30-day typical {portfolio.short_mesos(price.get('typical')) or '?'}"
+        + (f", {price['sales_30d']:,} sales in 30 days" if price.get("sales_30d") else "")
+        + ". Live from mesos.watch; not saved."))
+    table = QTableWidget(len(rows), 6)
+    table.setHorizontalHeaderLabels(["Price", "Ch", "Room", "Shop", "Seller", "Listed"])
+    table.verticalHeader().setVisible(False)
+    table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    now = datetime.now().timestamp()
+    for r, row in enumerate(rows):
+        hours = (now - row["listed_at"]) / 3600 if row.get("listed_at") else None
+        values = [number_item(row["price"]), number_item(row["channel"]), number_item(row["room"]),
+                  text_item(row["title"]), text_item(row["owner"]),
+                  text_item("" if hours is None else f"{hours:.0f} h ago" if hours >= 1
+                            else f"{hours * 60:.0f} min ago")]
+        for c, cell in enumerate(values):
+            table.setItem(r, c, cell)
+    table.resizeColumnsToContents()
+    layout.addWidget(table)
+    buttons = QDialogButtonBox(QDialogButtonBox.Close)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+    dialog.exec()
 
 
 def on_item_edited(state, item):
@@ -919,6 +1093,7 @@ def apply_options(state):
     settings["marks_on"] = w["marks_on"].isChecked()
     settings["marks_dots"] = w["marks_dots"].isChecked()
     settings["market_on"] = w["market_on"].isChecked()
+    settings["mesowatch_on"] = w["mesowatch_on"].isChecked()
     w["volume"].setEnabled(settings["beeps"])
     w["marks_dots"].setEnabled(settings["marks_on"])
     state["live"]["beeps"] = settings["beeps"]
@@ -988,9 +1163,12 @@ def build_window(state):
     category_menu.addAction("Clear category", lambda: set_selected_category(state, None))
     category.setMenu(category_menu)
     category.setToolTip("Set the category of the selected items (works in grouped view too)")
+    listings_button = QPushButton("Listings")
+    listings_button.setToolTip("Current Free Market listings for the selected item (mesos.watch)")
     prices_button = QPushButton("Update prices")
-    prices_button.setToolTip("Look up owned items on MesoWatch (each at most every "
-                             f"{market.CACHE_HOURS} hours)")
+    prices_button.setToolTip("Look up owned items: mesos.watch (live, at most every "
+                             f"{market.MESOS_CACHE_MINUTES} min) and MesoWatch (each item at most "
+                             f"every {market.CACHE_HOURS} h)")
     sold = QPushButton("Mark sold")
     stamped = QPushButton("Mark stamped")
     delete = QPushButton("Delete selected")
@@ -1008,7 +1186,7 @@ def build_window(state):
     w["totals"].setObjectName("muted")
     w["totals"].setTextFormat(Qt.RichText)
     actions.addWidget(w["totals"], 1)
-    for widget in (category, prices_button, sold, stamped, delete, clear):
+    for widget in (category, listings_button, prices_button, sold, stamped, delete, clear):
         actions.addWidget(widget)
     inv_layout.addLayout(bar)
     inv_layout.addLayout(actions)
@@ -1075,13 +1253,18 @@ def build_window(state):
         "mesos paid, so the whole sale is profit), <b>Investment</b> (held for a later peak) or "
         "<b>Keep</b> (not for sale). Select items and use <b>Category</b>; 'Use suggestions' "
         "fills them in from Source and Price paid. Prices accept 2.5m / 95k.</p>"
-        "<p><b>Market prices</b> come from MesoWatch's free public API (4-hour delayed "
-        "aggregates): only items you own, each looked up at most every 4 hours, one snapshot a "
-        "day kept on this PC as your own price log (never shared). <b>Signal</b> shows Sell / "
-        "Buy zone once 7 days are logged. <b>Value at risk only</b> lists owned items that may "
-        "be losing value; the Flags column says why.</p>"
-        f"<p><small>{item_names.CREDIT}. {market.CREDIT.split('.')[0]} "
-        "(<a href='https://meso.watch'>meso.watch</a>), used under its terms. Item names are "
+        "<p><b>Market prices</b>: with a mesos.watch token (below), live prices for all owned "
+        "items in one call (30-day typical, sales, listings, cheapest ask), at most every 15 "
+        "min. MesoWatch's free API adds the 7-day trend and item links (each item at most every "
+        "4 h). Only items you own; one snapshot a day is kept on this PC as your own price log "
+        "(never shared). <b>Action</b>: <i>Sell now</i> (asking well above usual, or its season "
+        "is ending, and it sells easily), <i>Sell spare</i> (extra copies), <i>Watch</i> "
+        "(falling), <i>Hold</i>; after 7 logged days, <i>Sell / Buy zone</i>. Hover a cell for "
+        "the reasons. <b>Listings</b> shows the current Free Market listings for one item. "
+        "<b>Season</b> is guessed from the name (italic); type a season or 'no season' in Tags "
+        "to set it.</p>"
+        f"<p><small>{item_names.CREDIT}. Prices from mesos.watch (your plan) and MesoWatch "
+        "(<a href='https://meso.watch'>meso.watch</a>), used under their terms. Item names are "
         "&copy; Nexon. This app is unofficial "
         "and not affiliated with Nexon or OSMS.</small></p>")
     help_text.setWordWrap(True)
@@ -1110,9 +1293,10 @@ def build_window(state):
     w["marks_dots"].setChecked(settings.get("marks_dots", True))
     w["marks_dots"].setEnabled(w["marks_on"].isChecked())
     w["beeps"].setChecked(settings.get("beeps", True))
-    w["market_on"] = QCheckBox("Look up market prices on MesoWatch")
-    w["market_on"].setToolTip("Free public API, within MesoWatch's terms: owned items only, each "
-                              f"at most every {market.CACHE_HOURS} hours, kept on this PC only.")
+    w["market_on"] = QCheckBox("Look up market prices")
+    w["market_on"].setToolTip("Owned items only. mesos.watch (with your token): one batched call "
+                              f"at most every {market.MESOS_CACHE_MINUTES} min. MesoWatch (free): "
+                              f"each item at most every {market.CACHE_HOURS} h. Kept on this PC.")
     w["market_on"].setChecked(settings.get("market_on", True))
     boxes = (w["overlay_on"], w["overlay_always"], w["marks_on"], w["marks_dots"], w["beeps"])
     for i, box in enumerate(boxes):
@@ -1139,6 +1323,26 @@ def build_window(state):
     delete_prices.setToolTip("Remove every price looked up from MesoWatch, including the log")
     delete_prices.clicked.connect(lambda: delete_market_data(state))
     options_layout.addWidget(delete_prices, 3, 1, Qt.AlignLeft)
+    w["mesowatch_on"] = QCheckBox("Also use MesoWatch (free): 7-day trend and item links")
+    w["mesowatch_on"].setChecked(settings.get("mesowatch_on", True))
+    w["mesowatch_on"].toggled.connect(lambda _: apply_options(state))
+    options_layout.addWidget(w["mesowatch_on"], 4, 0)
+    token_row = QHBoxLayout()
+    w["token"] = QLineEdit()
+    w["token"].setEchoMode(QLineEdit.Password)
+    w["token"].setPlaceholderText("mesos.watch API token (mw_...)")
+    save_button = QPushButton("Save token")
+    remove_button = QPushButton("Remove")
+    token_row.addWidget(w["token"], 1)
+    token_row.addWidget(save_button)
+    token_row.addWidget(remove_button)
+    options_layout.addLayout(token_row, 5, 0, 1, 2)
+    w["token_status"] = QLabel(token_status_text(state))
+    w["token_status"].setObjectName("muted")
+    options_layout.addWidget(w["token_status"], 6, 0, 1, 2)
+    save_button.clicked.connect(lambda: save_token(state))
+    w["token"].returnPressed.connect(lambda: save_token(state))
+    remove_button.clicked.connect(lambda: remove_token(state))
     help_layout.addWidget(options)
     help_layout.addStretch(1)
     help_page.setObjectName("page")
@@ -1152,6 +1356,7 @@ def build_window(state):
     w["risk_only"].toggled.connect(lambda _: refresh_items(state))
     w["items"].cellDoubleClicked.connect(lambda r, c: open_price_page(state, r, c))
     prices_button.clicked.connect(lambda: start_prices_refresh(state, by_hand=True))
+    listings_button.clicked.connect(lambda: show_listings(state))
     w["show_removed"].toggled.connect(lambda _: refresh_items(state))
     w["items"].itemChanged.connect(lambda item: on_item_edited(state, item))
     sold.clicked.connect(lambda: mark_selected(state, "sold"))
@@ -1196,7 +1401,7 @@ def main():
              "screen": open_screen(), "live": scanner.new_live(), "widgets": {},
              "loading": False, "busy": False, "hover_counts": {},
              "names": item_names.load_names(), "names_report": None, "settings": settings,
-             "prices_report": None}
+             "prices_report": None, "token": secret_store.load_token()}
     state["live"]["beeps"] = settings.get("beeps", True)
     state["live"]["volume"] = settings.get("volume", 70)
     state["overlay"] = overlay.build(settings)

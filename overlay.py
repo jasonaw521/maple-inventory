@@ -24,7 +24,8 @@ import theme
 HERE = Path(__file__).resolve().parent
 SETTINGS_FILE = HERE / "settings.json"
 DEFAULTS = {"overlay_pos": None, "overlay_always": False, "overlay_on": True, "beeps": True,
-            "volume": 70, "marks_on": True, "marks_dots": True}
+            "volume": 70, "marks_on": True, "marks_dots": True, "market_on": True,
+            "mesowatch_on": True}
 WIDTH = 300
 ICON_SCALE = 2                      # 32 px slot picture -> 64 px, kept crisp
 FINISHED_SECONDS = 5
