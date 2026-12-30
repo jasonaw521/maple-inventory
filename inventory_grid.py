@@ -187,6 +187,38 @@ def view_still_current(rgb, origin, view, cursor, minimum=300):
     return bool(np.all(now[keep] == view["pixels"][keep]))
 
 
+# ---------- Scrollbar ----------
+# Measured Dec 30 on the Deco recording (UI size Ideal): 186 px right of the first slot
+# the scrollbar's track is plain (231, 231, 231) from 12 to 187 px below the slots' top;
+# the thumb (25 px, blue) sits somewhere in it. The thumb moves when you scroll and
+# stays put when items are sorted or moved, which is how a scroll is told from a move.
+SCROLL_X = 186
+SCROLL_RANGE = (12, 188)
+TRACK_COLOUR = (231, 231, 231)
+
+
+def scroll_thumb(rgb, origin, cursor=None):
+    """Top of the scrollbar thumb (pixels below the slots' top), or None when it
+    can't be read (cursor over the scrollbar, no clean track)."""
+    x = origin[0] + SCROLL_X
+    top, bottom = origin[1] + SCROLL_RANGE[0], origin[1] + SCROLL_RANGE[1]
+    if cursor is not None:
+        a, b, c, d = CURSOR_AREA
+        if cursor[0] + a - 2 <= x <= cursor[0] + c + 2 and \
+                cursor[1] + b - 2 <= bottom and cursor[1] + d + 2 >= top:
+            return None
+    if bottom > rgb.shape[0] or x >= rgb.shape[1]:
+        return None
+    column = np.asarray(rgb[top:bottom, x]).astype(int)
+    track = np.all(column == TRACK_COLOUR, axis=1)
+    thumb = np.flatnonzero(~track)
+    if len(thumb) < 10 or track.sum() < 40:
+        return None
+    if thumb[-1] - thumb[0] + 1 != len(thumb):     # thumb must be one solid run
+        return None
+    return int(thumb[0]) + SCROLL_RANGE[0]
+
+
 # ---------- Linking views across scrolling ----------
 def link_view(known_rows, view_keys):
     """Where does this view sit among rows already seen?

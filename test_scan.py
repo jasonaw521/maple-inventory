@@ -225,6 +225,34 @@ def moved_test(model):
         check("... and explains why", "moved" in (plans["Deco"]["removal_blocked"] or ""), True)
         con.close()
 
+    # 3b. Jason's case (Dec 30): scrolling a whole page down. Page 2 has no rows in
+    # common with page 1 and is full of duplicates of page-1 items, but the
+    # scrollbar thumb moved, so it is a scroll: both pages are kept and counted.
+    scrolled = load(HERE / "recordings" / "20261229_044801" / "grid.png")
+    s_origin = ig.find_grid(scrolled)
+    strip = scrolled[s_origin[1] + 12:s_origin[1] + 188, s_origin[0] + 178:s_origin[0] + 196]
+    fresh = scanner.new_session()
+    scanner.take_view(fresh, grid, FAR)
+    page1 = scanner.finish(fresh, {})
+    order2 = list(range(30))
+    random.Random(3).shuffle(order2)
+    page2_pictures = [pictures[i] for i in order2[:24]] + [empty] * 6
+    frame = paint_view(grid, origin, [page2_pictures[r * 5:(r + 1) * 5] for r in range(6)])
+    frame[origin[1] + 12:origin[1] + 188, origin[0] + 178:origin[0] + 196] = strip
+    check("page scroll: thumb read (moved)", (ig.scroll_thumb(grid, origin),
+                                              ig.scroll_thumb(frame, origin)), (12, 137))
+    scanner.take_view(fresh, frame, FAR)
+    both = scanner.finish(fresh, {})
+    slots1 = len(page1["tabs"]["Deco"]["slots"])
+    check("page scroll with duplicates: not a move", fresh["moved_tabs"], set())
+    check("page scroll: both pages counted", len(both["tabs"]["Deco"]["slots"]), slots1 + 24)
+    # Same page-2 picture with the thumb hidden under the cursor: not called a move.
+    fresh = scanner.new_session()
+    scanner.take_view(fresh, grid, FAR)
+    hidden = paint_view(grid, origin, [page2_pictures[r * 5:(r + 1) * 5] for r in range(6)])
+    scanner.take_view(fresh, hidden, (origin[0] + ig.SCROLL_X, origin[1] + 60))
+    check("thumb under the cursor: not a move", fresh["moved_tabs"], set())
+
     # 4. A normal scroll with a slot that only scrolled (same order) is not a move.
     fresh = scanner.new_session()
     scanner.take_view(fresh, grid, FAR)

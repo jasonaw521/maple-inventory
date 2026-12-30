@@ -63,6 +63,7 @@ def take_view(session, rgb, cursor):
     if tab is None:
         return None
     view = ig.read_view(rgb, origin)
+    view["thumb"] = ig.scroll_thumb(rgb, origin, cursor)
     current = session["current"]
     if (current and current["tab"] == tab and current["origin"] == origin
             and current["view"]["keys"] == view["keys"]):
@@ -81,8 +82,14 @@ def take_view(session, rgb, cursor):
         if len(found) == 1:
             place = found[0]
     moved = False
+    # Items moved = the view changed while the scrollbar thumb stayed put. A page
+    # scroll moves the thumb (and may show duplicates of items already seen), so it
+    # is never taken for a move; if the thumb can't be read, nothing counts as moved.
+    thumb_still = (current is not None and view["thumb"] is not None
+                   and current["view"].get("thumb") is not None
+                   and abs(view["thumb"] - current["view"]["thumb"]) <= 1)
     if (place is None and current and current["tab"] == tab and current["origin"] == origin
-            and looks_rearranged(segments, view["keys"])):
+            and thumb_still and looks_rearranged(segments, view["keys"])):
         restart_tab(session, tab)               # same items, new order: sorted / moved
         segments = session["tabs"][tab]["segments"]
         place, moved = (0, 0), True
