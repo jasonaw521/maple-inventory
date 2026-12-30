@@ -100,6 +100,7 @@ $0 for everything above except the optional code signing (~$10/month or more).
     the cursor off the items once" on the overlay (also on the first refused hover).
   - A page jump repeating a row of page 1 was linked 5 rows *up*. A view is now never placed
     against the direction the scrollbar moved. This is a likely cause of the duplicates too.
+  - **Live-tested Dec 30 evening: works.** Long-tab scroll scan saved exactly the hovered items.
 
 ## Plan v2 (decided Dec 30, evening)
 Re-scoped after Snail Street (snailstreet.finance) launched: it beats this app on forecasts
