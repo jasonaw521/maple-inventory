@@ -26,9 +26,9 @@ from PySide6.QtGui import (QBrush, QColor, QDesktopServices, QFont, QImage, QKey
                            QShortcut)
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QCompleter, QDialog, QDialogButtonBox,
-    QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
+    QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
     QListWidget, QMainWindow, QMenu, QMessageBox, QPushButton, QScrollArea, QSlider, QTableWidget,
-    QTableWidgetItem, QTabWidget, QTextEdit, QVBoxLayout, QWidget)
+    QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 import hover_recorder as hr
 import inventory_db as db
@@ -62,6 +62,11 @@ PRICE_REFRESH_MS = 15 * 60 * 1000       # mesos.watch: one batched call per 15 m
                                         # meso.watch: each item at most every 4 h
 ACTION_COLOURS = {"Sell now": theme.GOOD, "Sell spare": theme.ACCENT, "Watch": theme.WARN,
                   "Sell zone": theme.GOOD, "Buy zone": theme.ACCENT}
+# Columns hidden until switched on in the Columns menu (the choice is saved in settings).
+HIDDEN_BY_DEFAULT = {
+    "items": ["Tab", "Supply", "Days held", "Status", "Date acquired", "Source", "Tags", "Notes",
+              "First seen", "Last seen", "In list"],
+    "groups": ["Tab", "Season", "In list"]}
 TICK_MS = 50
 LISTED_MARK = "\u2713"          # check mark: name is in the item list
 UNLISTED_MARK = "?"             # not in the list: new item, or a misread to check
@@ -128,26 +133,126 @@ def mark_item(mark):
     return item
 
 
+def stat_card(label, colour=None):
+    """A small card: a big number over a muted label, with an optional note line.
+    Returns (card, value label, note label)."""
+    card = QFrame()
+    card.setObjectName("card")
+    box = QVBoxLayout(card)
+    box.setContentsMargins(14, 9, 14, 10)
+    box.setSpacing(0)
+    value = QLabel("0")
+    value.setObjectName("statValue")
+    if colour:
+        value.setStyleSheet(f"color: {colour};")
+    name = QLabel(label)
+    name.setObjectName("statLabel")
+    note = QLabel("")
+    note.setObjectName("statNote")
+    for widget in (value, name, note):
+        box.addWidget(widget)
+    return card, value, note
+
+
+NUMERIC_HEADERS = {"Value", "Lowest ask", "List at", "Profit", "Price paid", "Days held", "Count",
+                   "Value each", "Total value", "Total paid", "Trend", "Qty", "Target", "Typical",
+                   "Cheapest", "Price", "Chance", "Cost", "Each", "Market value", "Change",
+                   "Items", "Priced", "vs typical", "Sales 30d", "Adds to value"}
+
+
+def align_headers(table):
+    """Header text sits over its column: numbers right, the rest left."""
+    for c in range(table.columnCount()):
+        item = table.horizontalHeaderItem(c)
+        if item is not None:
+            right = item.text() in NUMERIC_HEADERS
+            item.setTextAlignment((Qt.AlignRight if right else Qt.AlignLeft) | Qt.AlignVCenter)
+
+
+def set_stat(value_label, text, colour, active):
+    """A card number in its colour when it matters, grey when it is zero."""
+    value_label.setText(text)
+    value_label.setStyleSheet(f"color: {colour if active else theme.MUTED};")
+
+
+def hidden_columns(state, view):
+    settings = state.get("settings") or {}
+    return set(settings.get(f"hidden_{view}", HIDDEN_BY_DEFAULT[view]))
+
+
+def set_column_shown(state, view, name, shown):
+    settings = state.get("settings")
+    if settings is None:
+        return
+    hidden = hidden_columns(state, view)
+    (hidden.discard if shown else hidden.add)(name)
+    settings[f"hidden_{view}"] = sorted(hidden)
+    overlay.save_settings(settings)
+    refresh_items(state)
+
+
+def reset_columns(state, view):
+    settings = state.get("settings")
+    if settings is not None:
+        settings.pop(f"hidden_{view}", None)
+        overlay.save_settings(settings)
+    refresh_items(state)
+
+
+def fill_columns_menu(state, menu):
+    """Checkable list of the current view's columns (built each time it opens)."""
+    menu.clear()
+    grouped = state["widgets"]["grouped"].isChecked()
+    view, headers = ("groups", GROUP_COLUMNS) if grouped else ("items", ITEM_COLUMNS)
+    hidden = hidden_columns(state, view)
+    for name in headers[2:]:                       # the picture and Name always show
+        action = menu.addAction(name)
+        action.setCheckable(True)
+        action.setChecked(name not in hidden)
+        action.toggled.connect(lambda on, name=name: set_column_shown(state, view, name, on))
+    menu.addSeparator()
+    menu.addAction("Default columns", lambda: reset_columns(state, view))
+
+
+def apply_hidden_columns(state, headers, view):
+    table = state["widgets"]["items"]
+    hidden = hidden_columns(state, view)
+    if state["widgets"]["show_removed"].isChecked():
+        hidden.discard("Status")                   # removed / sold rows need their status
+    for c, name in enumerate(headers):
+        table.setColumnHidden(c, name in hidden)
+
+
 STATUS_COLOURS = {"untradeable": theme.UNTRADABLE, "removed": theme.MUTED, "sold": theme.MUTED,
                   "stamped": theme.MUTED}
 
 
 def update_chips(state):
-    """Header numbers: owned, untradeable, not in the item list, total paid."""
+    """Header cards: market value, owned, value at risk, paid, untradeable, not listed."""
     items = db.list_items(state["con"], show_removed=True)
     owned = [i for i in items if i["status"] == "owned"]
     untradeable = sum(i["status"] == "untradeable" for i in items)
     unlisted = sum(item_row_mark(state, i) == UNLISTED_MARK for i in owned)
     paid = sum(i["price_paid"] or 0 for i in owned)
     prices = state.get("prices", {})
-    worth = sum(portfolio.value(i, prices) or 0 for i in owned)
-    chips = state["widgets"]["chips"]
-    chips["value"].setText(f"<b style='color:{theme.ACCENT}'>{portfolio.short_mesos(worth) or 0}"
-                           "</b> market value")
-    chips["owned"].setText(f"<b>{len(owned)}</b> owned")
-    chips["untradeable"].setText(f"<b style='color:{theme.UNTRADABLE}'>{untradeable}</b> untradeable")
-    chips["unlisted"].setText(f"<b style='color:{theme.WARN}'>{unlisted}</b> not in list")
-    chips["paid"].setText(f"<b>{money(paid) or 0}</b> paid")
+    priced = [portfolio.value(i, prices) for i in owned]
+    worth = sum(v or 0 for v in priced)
+    copies = portfolio.copies_by_name(owned)
+    at_risk = sum(bool(portfolio.risk_flags(i, prices, copies.get(i["name"], 1))) for i in owned)
+    chips, notes = state["widgets"]["chips"], state["widgets"]["chip_notes"]
+    set_stat(chips["value"], portfolio.short_mesos(worth) or "0", theme.ACCENT, worth)
+    notes["value"].setText(f"{sum(v is not None for v in priced)} of {len(owned)} priced"
+                           if owned else "nothing owned yet")
+    chips["owned"].setText(str(len(owned)))
+    notes["owned"].setText(f"{len(copies)} different names")
+    set_stat(chips["risk"], str(at_risk), theme.WARN, at_risk)
+    notes["risk"].setText("click to show them" if at_risk else "all good")
+    chips["paid"].setText(portfolio.short_mesos(paid) or "0")
+    notes["paid"].setText("price paid, owned items")
+    set_stat(chips["untradeable"], str(untradeable), theme.UNTRADABLE, untradeable)
+    notes["untradeable"].setText("kept out of the list")
+    set_stat(chips["unlisted"], str(unlisted), theme.WARN, unlisted)
+    notes["unlisted"].setText("check these names" if unlisted else "all names listed")
 
 
 # ---------- Inventory and history views ----------
@@ -228,12 +333,17 @@ def supply_item(price):
 
 
 def action_item(label, reason):
-    cell = text_item(label)
+    """'● Sell now' in its colour; quiet labels (Hold, Keep) in grey."""
+    cell = text_item(f"\u25cf {label}" if label else "")
+    cell.setData(SORT_ROLE, label)
     if reason:
         cell.setToolTip(reason)
     colour = ACTION_COLOURS.get(label)
+    cell.setForeground(QBrush(QColor(colour or theme.MUTED)))
     if colour:
-        cell.setForeground(QBrush(QColor(colour)))
+        font = QFont()
+        font.setBold(True)
+        cell.setFont(font)
     return cell
 
 
@@ -279,12 +389,26 @@ def category_item(item_or_none, suggestion):
 
 
 def trend_item(price):
-    cell = text_item(market.trend_text(price))
+    """Short '▲ 44%' / '▼ 20%' / '• 0%' (sorts by the number); the full
+    wording ('+44% vs 30d rising') is in the tooltip."""
     t = market.momentum(price)
+    if t is None:
+        cell = NumberCell("")
+    else:
+        arrow = "\u25b2" if t >= 3 else "\u25bc" if t <= -3 else "\u2022"
+        cell = NumberCell(f"{arrow} {abs(t):.0f}%")
+        cell.setData(SORT_ROLE, float(t))
+        cell.setToolTip(market.trend_text(price) + ("\nmesos.watch: cheapest listing vs the "
+                        "30-day typical price" if price.get("premium") is not None else
+                        "\nMesoWatch: change over 7 days"))
+        cell.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+    cell.setFlags(cell.flags() & ~Qt.ItemIsEditable)
     if t is not None and t <= -10:
         cell.setForeground(QBrush(QColor(theme.BAD)))
     elif t is not None and t >= 10:
         cell.setForeground(QBrush(QColor(theme.GOOD)))
+    else:
+        cell.setForeground(QBrush(QColor(theme.MUTED)))
     return cell
 
 
@@ -292,6 +416,7 @@ def flags_item(flags):
     cell = text_item(", ".join(flags))
     if flags:
         cell.setForeground(QBrush(QColor(theme.WARN)))
+        cell.setToolTip("\n".join(flags))
     return cell
 
 
@@ -347,6 +472,7 @@ def refresh_items(state):
             g["categories"].add(i["category"])
         table.setColumnCount(len(GROUP_COLUMNS))
         table.setHorizontalHeaderLabels(GROUP_COLUMNS)
+        align_headers(table)
         table.setRowCount(len(groups))
         for r, ((name, _, tab_name), g) in enumerate(sorted(groups.items())):
             icon = text_item("")
@@ -380,6 +506,7 @@ def refresh_items(state):
     else:
         table.setColumnCount(len(ITEM_COLUMNS))
         table.setHorizontalHeaderLabels(ITEM_COLUMNS)
+        align_headers(table)
         table.setRowCount(len(items))
         for r, i in enumerate(items):
             icon = text_item("")
@@ -423,9 +550,13 @@ def refresh_items(state):
             for name, cell in cells.items():
                 table.setItem(r, COL[name], cell)
     table.setSortingEnabled(True)
+    grouped = widgets["grouped"].isChecked()
+    apply_hidden_columns(state, GROUP_COLUMNS if grouped else ITEM_COLUMNS,
+                         "groups" if grouped else "items")
     table.resizeColumnsToContents()
     for c in range(table.columnCount()):
-        table.setColumnWidth(c, min(table.columnWidth(c), 320))
+        table.setColumnWidth(c, min(table.columnWidth(c) + 12, 280))
+    table.setColumnWidth(0, 52)
     state["loading"] = False
     names = len({i["name"] for i in items})
     widgets["counts"].setText(f"{len(items)} items, {names} different names. "
@@ -685,6 +816,7 @@ def build_watch_tab(state):
     layout.addLayout(bar)
     w["watch"] = QTableWidget(0, len(WATCH_COLUMNS))
     w["watch"].setHorizontalHeaderLabels(WATCH_COLUMNS)
+    align_headers(w["watch"])
     w["watch"].verticalHeader().setVisible(False)
     w["watch"].setSelectionBehavior(QAbstractItemView.SelectRows)
     w["watch"].setAlternatingRowColors(True)
@@ -840,6 +972,7 @@ def build_boxes_tab(state):
     layout.addWidget(w["box_summary"])
     w["box_table"] = QTableWidget(0, len(BOX_COLUMNS))
     w["box_table"].setHorizontalHeaderLabels(BOX_COLUMNS)
+    align_headers(w["box_table"])
     w["box_table"].verticalHeader().setVisible(False)
     w["box_table"].setSelectionBehavior(QAbstractItemView.SelectRows)
     w["box_table"].setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -1010,6 +1143,7 @@ def build_value_tab(state):
     w["value_table"] = QTableWidget(0, 5)
     w["value_table"].setHorizontalHeaderLabels(["Day", "Market value", "Change", "Items",
                                                 "Priced"])
+    align_headers(w["value_table"])
     w["value_table"].verticalHeader().setVisible(False)
     w["value_table"].setEditTriggers(QAbstractItemView.NoEditTriggers)
     w["value_table"].setShowGrid(False)
@@ -1027,6 +1161,7 @@ def build_value_tab(state):
     lower.addWidget(state["item_chart"]["view"], 3)
     w["item_table"] = QTableWidget(0, 3)
     w["item_table"].setHorizontalHeaderLabels(["Day", "Typical", "Lowest ask"])
+    align_headers(w["item_table"])
     w["item_table"].verticalHeader().setVisible(False)
     w["item_table"].setEditTriggers(QAbstractItemView.NoEditTriggers)
     w["item_table"].setShowGrid(False)
@@ -1191,6 +1326,7 @@ def show_listings(state, item=None):
     layout.addWidget(advice)
     table = QTableWidget(len(rows), 6)
     table.setHorizontalHeaderLabels(["Price", "Ch", "Room", "Shop", "Seller", "Listed"])
+    align_headers(table)
     table.verticalHeader().setVisible(False)
     table.setEditTriggers(QAbstractItemView.NoEditTriggers)
     now = datetime.now().timestamp()
@@ -1323,46 +1459,120 @@ def refresh_history(state):
 
 
 # ---------- Scan summary ----------
-def plan_text(plans, summary, names=None):
-    lines = []
-    if names is not None:
-        lines.append(f"<p><small>{LISTED_MARK} = in the item list, {UNLISTED_MARK} = not in it: "
-                     "a new item the list doesn't have yet, or a misread. Check the "
-                     f"{UNLISTED_MARK} names before approving.</small></p>")
+CHANGE_COLOURS = {"New": theme.GOOD, "Untradeable": theme.UNTRADABLE,
+                  "Now untradeable": theme.UNTRADABLE, "Remove": theme.BAD,
+                  "Already owned": theme.MUTED}
+CHANGE_TIPS = {"New": "Added to the inventory when you approve",
+               "Untradeable": "A badge or 'Untradable' in the tooltip: saved, but kept out of "
+                              "the inventory list",
+               "Now untradeable": "An owned copy is now untradeable (equipped or coloured): "
+                                  "switched over, details kept",
+               "Remove": "Not seen in the tab: marked removed when you approve",
+               "Already owned": "Seen and already in the inventory: no change"}
+
+
+def plan_rows(plans):
+    """Every item of the scan as one row: (tab, name, icon key, count, change),
+    changes first (new, untradeable, remove), then the unchanged ones."""
+    rows = []
     for tab, plan in plans.items():
-        slots = summary["tabs"][tab]["slots"]
-        how = {}
-        for s in slots:
-            how[s["how"]] = how.get(s["how"], 0) + 1
-        lines.append(f"<h3>{tab} tab</h3>")
-        lines.append(f"<p>{len(slots)} occupied slots seen: "
-                     + ", ".join(f"{n} {k}" for k, n in sorted(how.items())) + ".</p>")
-        if plan["add"]:
-            lines.append("<p><b>New items to add:</b><br>" + "<br>".join(
-                f"+ {list_mark(names, name, tab)} {name} &times;{n}"
-                for name, _, n in plan["add"]) + "</p>")
-        else:
-            lines.append("<p>No new tradeable items.</p>")
-        if plan.get("add_untradeable") or plan.get("convert"):
-            rows = [f"+ {name} &times;{n} (new)" for name, _, n in plan.get("add_untradeable", [])]
-            rows += [f"&rarr; {name} &times;{len(ids)} (owned copy now untradeable)"
-                     for name, _, ids in plan.get("convert", [])]
-            lines.append("<p><b>Untradeable</b> (A badge or 'Untradable' in the tooltip; kept "
-                         "out of the inventory list):<br>" + "<br>".join(rows) + "</p>")
-        if plan["whole_tab"]:
-            if plan["removal_blocked"]:
-                lines.append(f"<p><i>{plan['removal_blocked']}</i></p>")
-            elif plan["remove"]:
-                lines.append("<p><b>Not seen, will be marked removed:</b><br>" + "<br>".join(
-                    f"&minus; {name} &times;{len(ids)}" for name, _, ids in plan["remove"]) + "</p>")
-            else:
-                lines.append("<p>Nothing missing.</p>")
-        else:
-            lines.append("<p>Partial scan: nothing will be marked removed.</p>")
+        added = {}
+        for name, key, n in plan["add"]:
+            rows.append((tab, name, key, n, "New"))
+            added[(name, key)] = added.get((name, key), 0) + n
+        for name, key, n in plan.get("add_untradeable", []):
+            rows.append((tab, name, key, n, "Untradeable"))
+            added[(name, key)] = added.get((name, key), 0) + n
+        for name, key, ids in plan.get("convert", []):
+            rows.append((tab, name, key, len(ids), "Now untradeable"))
+            added[(name, key)] = added.get((name, key), 0) + len(ids)
+        if plan["whole_tab"] and not plan["removal_blocked"]:
+            rows += [(tab, name, key, len(ids), "Remove") for name, key, ids in plan["remove"]]
+        unchanged = {}
+        for name, key, n in plan.get("seen", []):
+            unchanged[(name, key)] = unchanged.get((name, key), 0) + n
+        for (name, key), n in sorted(unchanged.items()):
+            left = n - added.get((name, key), 0)
+            if left > 0:
+                rows.append((tab, name, key, left, "Already owned"))
+    return rows
+
+
+def plan_notes(plans, summary):
+    """Short notes under the table: why nothing is removed, what still needs a name."""
+    notes = []
+    for tab, plan in plans.items():
+        if plan["whole_tab"] and plan["removal_blocked"]:
+            notes.append(f"<b>{tab}:</b> {plan['removal_blocked']}")
+        elif not plan["whole_tab"]:
+            notes.append(f"<b>{tab}:</b> partial scan, so nothing is marked removed. Tick "
+                         f"<i>Whole {tab} tab</i> below if you went through every row.")
         if plan["unnamed"]:
-            lines.append(f"<p>{plan['unnamed']} slot(s) not identified (hover them next time, "
-                         "or type the names below).</p>")
-    return "\n".join(lines) or "<p>No slots were seen. Was the inventory open?</p>"
+            notes.append(f"<b>{tab}:</b> {plan['unnamed']} slot(s) not identified: type the "
+                         "names above, or hover them next time.")
+    return notes
+
+
+def picture_for(state, summary, key):
+    picture = summary["pictures"].get(key)
+    if picture is not None:
+        return pixmap_from_rgb(picture)
+    row = state["con"].execute("SELECT picture FROM icons WHERE key = ?", (key,)).fetchone()
+    return pixmap_from_png(row["picture"]) if row and row["picture"] else None
+
+
+def fill_plan_table(state, table, summary, plans):
+    """The approve dialog's item table; returns the totals for the cards."""
+    names, prices = state.get("names"), state.get("prices", {})
+    rows = plan_rows(plans)
+    several = len(plans) > 1
+    headers = ["", "Item", "Qty", "Change", "Value", "List"] + (["Tab"] if several else [])
+    table.setSortingEnabled(False)
+    table.clear()
+    table.setColumnCount(len(headers))
+    table.setHorizontalHeaderLabels(headers)
+    align_headers(table)
+    table.setRowCount(len(rows))
+    totals = {"New": 0, "Untradeable": 0, "Remove": 0, "new_value": 0.0, "priced": 0,
+              "unlisted": 0}
+    for r, (tab, name, key, n, change) in enumerate(rows):
+        icon = text_item("")
+        pixmap = picture_for(state, summary, key)
+        if pixmap is not None:
+            icon.setData(Qt.DecorationRole, pixmap)
+        table.setItem(r, 0, icon)
+        quiet = change == "Already owned"
+        cells = [text_item(name), number_item(n)]
+        badge = text_item(f"\u25cf {change}")
+        badge.setForeground(QBrush(QColor(CHANGE_COLOURS[change])))
+        badge.setToolTip(CHANGE_TIPS[change])
+        typical = (prices.get(name) or {}).get("typical")
+        value = number_item(None if typical is None else typical * n)
+        mark = mark_item(list_mark(names, name, tab))
+        cells += [badge, value, mark] + ([text_item(tab)] if several else [])
+        if quiet:
+            for cell in cells[:2] + [value]:
+                cell.setForeground(QBrush(QColor(theme.MUTED)))
+        else:
+            font = QFont()
+            font.setBold(True)
+            badge.setFont(font)
+        for c, cell in enumerate(cells, start=1):
+            table.setItem(r, c, cell)
+        if change == "New":
+            totals["New"] += n
+            if typical is not None:
+                totals["new_value"] += typical * n
+                totals["priced"] += 1
+        elif change in ("Untradeable", "Now untradeable"):
+            totals["Untradeable"] += n
+        elif change == "Remove":
+            totals["Remove"] += n
+        totals["unlisted"] += mark.text() == UNLISTED_MARK
+    table.resizeColumnsToContents()
+    table.setColumnWidth(0, 48)
+    table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+    return totals
 
 
 def typing_row(state, summary, key):
@@ -1406,19 +1616,46 @@ def show_summary(state, session):
         return
     dialog = QDialog(state["window"])
     dialog.setWindowTitle("Approve scan")
-    dialog.resize(640, 720)
+    dialog.resize(760, 820)
     layout = QVBoxLayout(dialog)
-    whole = {}
-    box = QGroupBox("Did you go through the whole tab? Only then can missing items be removed.")
-    box_layout = QHBoxLayout(box)
-    for tab in summary["tabs"]:
-        whole[tab] = QCheckBox(f"Whole {tab} tab")
-        box_layout.addWidget(whole[tab])
-    layout.addWidget(box)
+    layout.setContentsMargins(20, 16, 20, 16)
+    layout.setSpacing(12)
+
+    title = QLabel("Scan finished")
+    title.setObjectName("title")
+    seen_bits = []
+    for tab, info in summary["tabs"].items():
+        how = {}
+        for slot in info["slots"]:
+            how[slot["how"]] = how.get(slot["how"], 0) + 1
+        seen_bits.append(f"{tab} tab \u00b7 {len(info['slots'])} slots seen ("
+                         + ", ".join(f"{n} {k}" for k, n in sorted(how.items())) + ")")
+    subtitle = QLabel("   |   ".join(seen_bits))
+    subtitle.setObjectName("subtitle")
+    subtitle.setWordWrap(True)
+    layout.addWidget(title)
+    layout.addWidget(subtitle)
+
+    cards = QHBoxLayout()
+    cards.setSpacing(10)
+    card_values, card_notes = {}, {}
+    for key, label, colour in (("New", "New items", theme.GOOD),
+                               ("Untradeable", "Untradeable", theme.UNTRADABLE),
+                               ("Remove", "Marked removed", theme.BAD),
+                               ("unnamed", "Need a name", theme.WARN)):
+        card, card_values[key], card_notes[key] = stat_card(label, colour)
+        cards.addWidget(card, 1)
+    layout.addLayout(cards)
+
     typed_fields = {}
     if summary["unread"]:
-        group = QGroupBox("Names the reader can't read yet: type them (exactly as in the game)")
+        heading = QLabel("TYPE THESE NAMES  \u2014  exactly as in the game")
+        heading.setObjectName("section")
+        layout.addWidget(heading)
+        group = QFrame()
+        group.setObjectName("card")
         grid = QGridLayout(group)
+        grid.setContentsMargins(12, 10, 12, 10)
         for r, (key, band) in enumerate(summary["unread"].items()):
             icon = QLabel()
             picture = summary["pictures"].get(key)
@@ -1427,6 +1664,7 @@ def show_summary(state, session):
             band_label = QLabel()
             band_label.setPixmap(pixmap_from_band(tr.lines_to_band(item_names.as_lines(band))))
             field, mark, hint = typing_row(state, summary, key)
+            hint.setObjectName("muted")
             typed_fields[key] = field
             grid.addWidget(icon, 2 * r, 0)
             grid.addWidget(band_label, 2 * r, 1)
@@ -1437,21 +1675,55 @@ def show_summary(state, session):
         scroll = QScrollArea()
         scroll.setWidget(group)
         scroll.setWidgetResizable(True)
-        scroll.setMaximumHeight(220)
+        scroll.setMaximumHeight(200)
         layout.addWidget(scroll)
-    preview = QTextEdit()
-    preview.setReadOnly(True)
-    layout.addWidget(preview)
+
+    heading = QLabel("ITEMS IN THIS SCAN")
+    heading.setObjectName("section")
+    layout.addWidget(heading)
+    table = QTableWidget()
+    table.verticalHeader().setVisible(False)
+    table.verticalHeader().setDefaultSectionSize(40)
+    table.setIconSize(QSize(32, 32))
+    table.setShowGrid(False)
+    table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    table.setSelectionMode(QAbstractItemView.NoSelection)
+    table.setFocusPolicy(Qt.NoFocus)
+    layout.addWidget(table, 1)
+    notes = QLabel()
+    notes.setObjectName("note")
+    notes.setWordWrap(True)
+    notes.setTextFormat(Qt.RichText)
+    layout.addWidget(notes)
+
     log_view = QListWidget()
     log_view.addItems(summary["log"][-200:])
-    log_view.setMaximumHeight(110)
-    layout.addWidget(QLabel("Scan log"))
-    layout.addWidget(log_view)
-    buttons = QDialogButtonBox()
-    approve = buttons.addButton("Approve and save", QDialogButtonBox.AcceptRole)
+    log_view.setMaximumHeight(140)
+    log_view.hide()
+
+    bottom = QHBoxLayout()
+    bottom.setSpacing(10)
+    whole = {}
+    for tab in summary["tabs"]:
+        whole[tab] = QCheckBox(f"Whole {tab} tab")
+        whole[tab].setToolTip("Tick only if you went through every row of the tab: then items "
+                              "not seen are marked removed (sold, dropped, stamped).")
+        bottom.addWidget(whole[tab])
+    log_button = QPushButton("Show scan log")
+    log_button.setObjectName("ghost")
+    log_button.setCheckable(True)
+    log_button.toggled.connect(lambda on: (log_view.setVisible(on),
+                                           log_button.setText("Hide scan log" if on
+                                                              else "Show scan log")))
+    bottom.addWidget(log_button)
+    bottom.addStretch(1)
+    discard = QPushButton("Discard scan")
+    approve = QPushButton("Approve and save")
     approve.setObjectName("primary")
-    buttons.addButton("Discard scan", QDialogButtonBox.RejectRole)
-    layout.addWidget(buttons)
+    bottom.addWidget(discard)
+    bottom.addWidget(approve)
+    layout.addWidget(log_view)
+    layout.addLayout(bottom)
 
     def current_plan():
         typed = {k: f.text().strip() for k, f in typed_fields.items() if f.text().strip()}
@@ -1466,14 +1738,34 @@ def show_summary(state, session):
 
     def update_preview():
         _, plans = current_plan()
-        preview.setHtml(plan_text(plans, summary, state.get("names")))
+        totals = fill_plan_table(state, table, summary, plans)
+        unnamed = sum(p["unnamed"] for p in plans.values())
+        set_stat(card_values["New"], f"+{totals['New']}", theme.GOOD, totals["New"])
+        card_notes["New"].setText(f"\u2248 {portfolio.short_mesos(totals['new_value'])} market "
+                                  "value" if totals["priced"] else "no prices yet")
+        set_stat(card_values["Untradeable"], str(totals["Untradeable"]), theme.UNTRADABLE,
+                 totals["Untradeable"])
+        card_notes["Untradeable"].setText("kept out of the list")
+        set_stat(card_values["Remove"], f"\u2212{totals['Remove']}" if totals["Remove"] else "0",
+                 theme.BAD, totals["Remove"])
+        partial = [t for t, p in plans.items() if not p["whole_tab"] or p["removal_blocked"]]
+        card_notes["Remove"].setText("not this scan (see note)" if partial else
+                                     "not seen in the tab")
+        set_stat(card_values["unnamed"], str(unnamed), theme.WARN, unnamed)
+        card_notes["unnamed"].setText("type them above" if unnamed else "all identified")
+        lines = plan_notes(plans, summary)
+        if totals["unlisted"]:
+            lines.append(f"{UNLISTED_MARK} in the List column = not in the item list: a new "
+                         "item the list doesn't have yet, or a misread. Check those names.")
+        notes.setText("<br>".join(lines))
+        notes.setVisible(bool(lines))
 
     for check in whole.values():
         check.toggled.connect(update_preview)
     for field in typed_fields.values():
         field.textChanged.connect(update_preview)
-    buttons.accepted.connect(dialog.accept)
-    buttons.rejected.connect(dialog.reject)
+    approve.clicked.connect(dialog.accept)
+    discard.clicked.connect(dialog.reject)
     approve.setDefault(True)
     update_preview()
     if dialog.exec() != QDialog.Accepted:
@@ -1650,47 +1942,78 @@ def apply_options(state):
 def build_window(state):
     window = QMainWindow()
     window.setWindowTitle("Maple inventory")
-    window.resize(1180, 740)
+    window.resize(1240, 780)
     central = QWidget()
     central.setObjectName("page")
     layout = QVBoxLayout(central)
-    layout.setContentsMargins(16, 12, 16, 12)
-    layout.setSpacing(10)
+    layout.setContentsMargins(20, 16, 20, 14)
+    layout.setSpacing(12)
     w = state["widgets"]
 
     top = QHBoxLayout()
-    title = QLabel(f"<span style='font-size:16pt; font-weight:700'>Maple inventory</span>")
+    title = QLabel("Maple inventory")
+    title.setObjectName("title")
     top.addWidget(title)
-    top.addSpacing(16)
-    w["chips"] = {}
-    for key in ("owned", "value", "untradeable", "unlisted", "paid"):
-        chip = QLabel()
-        chip.setObjectName("chip")
-        w["chips"][key] = chip
-        top.addWidget(chip)
-    top.addStretch(1)
-    layout.addLayout(top)
+    top.addSpacing(14)
     w["status"] = QLabel("Ready. In the game: open the inventory tab and press F8 to scan.")
     w["status"].setObjectName("status")
-    layout.addWidget(w["status"])
+    top.addWidget(w["status"])
+    top.addStretch(1)
+    layout.addLayout(top)
+
+    cards = QHBoxLayout()
+    cards.setSpacing(10)
+    w["chips"], w["chip_notes"] = {}, {}
+    for key, label, colour in (("value", "Market value", theme.ACCENT),
+                               ("owned", "Items owned", None),
+                               ("risk", "Value at risk", theme.WARN),
+                               ("paid", "Mesos paid", None),
+                               ("untradeable", "Untradeable", theme.UNTRADABLE),
+                               ("unlisted", "Not in item list", None)):
+        card, w["chips"][key], w["chip_notes"][key] = stat_card(label, colour)
+        cards.addWidget(card, 1)
+        if key == "risk":
+            card.setCursor(Qt.PointingHandCursor)
+            card.setToolTip("Click to show only the items at risk (click again for all)")
+            card.mousePressEvent = lambda event: w["risk_only"].toggle()
+    layout.addLayout(cards)
     tabs = QTabWidget()
-    layout.addWidget(tabs)
+    tabs.setDocumentMode(True)
+    layout.addWidget(tabs, 1)
 
     inventory = QWidget()
     inv_layout = QVBoxLayout(inventory)
+    inv_layout.setContentsMargins(0, 8, 0, 0)
+    inv_layout.setSpacing(10)
     bar = QHBoxLayout()
+    bar.setSpacing(8)
     w["search"] = QLineEdit()
-    w["search"].setPlaceholderText("Search names, notes and tags")
+    w["search"].setPlaceholderText("\U0001F50D  Search names, notes and tags")
+    w["search"].setClearButtonEnabled(True)
     w["tab_filter"] = QComboBox()
     w["tab_filter"].addItems(["All tabs", "Deco", "Cash", "Equip", "Use", "Set Up", "Etc"])
     w["category_filter"] = QComboBox()
     w["category_filter"].addItems(CATEGORY_FILTERS)
-    w["risk_only"] = QCheckBox("Value at risk only")
-    w["risk_only"].setToolTip("Owned items that may be losing value: extra copies, falling "
-                              "prices, no market price, no category, price paid missing, held "
-                              "a long time. The Flags column says why.")
-    w["grouped"] = QCheckBox("Group by name")
-    w["show_removed"] = QCheckBox("Show removed / sold / untradeable")
+
+    def toggle(text, tip):
+        button = QPushButton(text)
+        button.setObjectName("toggle")
+        button.setCheckable(True)
+        button.setToolTip(tip)
+        return button
+
+    w["risk_only"] = toggle("\u26a0 At risk", "Owned items that may be losing value: extra "
+                            "copies, falling prices, no market price, no category, price paid "
+                            "missing, held a long time. The Flags column says why.")
+    w["grouped"] = toggle("Group by name", "One row per item name, with counts and totals")
+    w["show_removed"] = toggle("Show removed", "Also show removed, sold, stamped and "
+                               "untradeable items")
+    columns = QPushButton("Columns \u25be")
+    columns.setObjectName("ghost")
+    columns_menu = QMenu(columns)
+    columns_menu.aboutToShow.connect(lambda: fill_columns_menu(state, columns_menu))
+    columns.setMenu(columns_menu)
+    columns.setToolTip("Choose which columns to show (saved)")
     category = QPushButton("Category \u25be")
     category_menu = QMenu(category)
     for key, name in portfolio.CATEGORIES.items():
@@ -1702,35 +2025,43 @@ def build_window(state):
     category.setToolTip("Set the category of the selected items (works in grouped view too)")
     listings_button = QPushButton("Listings")
     listings_button.setToolTip("Current Free Market listings for the selected item (mesos.watch)")
-    prices_button = QPushButton("Update prices")
+    prices_button = QPushButton("\u21bb Update prices")
+    prices_button.setObjectName("primary")
     prices_button.setToolTip("Look up owned items: mesos.watch (live, at most every "
                              f"{market.MESOS_CACHE_MINUTES} min) and MesoWatch (each item at most "
                              f"every {market.CACHE_HOURS} h)")
     sold = QPushButton("Mark sold")
-    stamped = QPushButton("Mark stamped")
-    delete = QPushButton("Delete selected")
-    delete.setToolTip("Delete the selected items for good (mistaken hovers, test data). Key: Delete")
-    clear = QPushButton("Clear all items...")
-    delete.setObjectName("danger")
-    clear.setObjectName("danger")
-    w["search"].setMinimumWidth(240)
-    for widget in (w["search"], w["tab_filter"], w["category_filter"], w["risk_only"],
-                   w["grouped"], w["show_removed"]):
+    more = QPushButton("More \u25be")
+    more.setObjectName("ghost")
+    more_menu = QMenu(more)
+    stamped = more_menu.addAction("Mark stamped")
+    more_menu.addSeparator()
+    delete = more_menu.addAction("Delete selected\tDel")
+    delete.setToolTip("Delete the selected items for good (mistaken hovers, test data)")
+    clear = more_menu.addAction("Clear all items...")
+    more.setMenu(more_menu)
+    w["search"].setMinimumWidth(260)
+    bar.addWidget(w["search"], 2)
+    for widget in (w["tab_filter"], w["category_filter"], w["risk_only"], w["grouped"],
+                   w["show_removed"]):
         bar.addWidget(widget)
     bar.addStretch(1)
+    bar.addWidget(columns)
     actions = QHBoxLayout()
+    actions.setSpacing(8)
     w["totals"] = QLabel()
     w["totals"].setObjectName("muted")
     w["totals"].setTextFormat(Qt.RichText)
+    w["totals"].setWordWrap(True)
     actions.addWidget(w["totals"], 1)
-    for widget in (category, listings_button, prices_button, sold, stamped, delete, clear):
+    for widget in (category, listings_button, sold, more, prices_button):
         actions.addWidget(widget)
     inv_layout.addLayout(bar)
     inv_layout.addLayout(actions)
     w["items"] = QTableWidget()
     w["items"].setSelectionBehavior(QAbstractItemView.SelectRows)
     w["items"].verticalHeader().setVisible(False)
-    w["items"].verticalHeader().setDefaultSectionSize(42)
+    w["items"].verticalHeader().setDefaultSectionSize(44)
     w["items"].setIconSize(QSize(32, 32))
     w["items"].setAlternatingRowColors(True)
     w["items"].setShowGrid(False)
@@ -1752,6 +2083,7 @@ def build_window(state):
 
     w["history"] = QTableWidget(0, 5)
     w["history"].setHorizontalHeaderLabels(["When", "Event", "Item", "Tab", "Detail"])
+    align_headers(w["history"])
     w["history"].verticalHeader().setVisible(False)
     w["history"].setEditTriggers(QAbstractItemView.NoEditTriggers)
     w["history"].setAlternatingRowColors(True)
@@ -1883,7 +2215,10 @@ def build_window(state):
     help_layout.addWidget(options)
     help_layout.addStretch(1)
     help_page.setObjectName("page")
-    tabs.addTab(help_page, "Scan && settings")
+    help_scroll = QScrollArea()
+    help_scroll.setWidget(help_page)
+    help_scroll.setWidgetResizable(True)
+    tabs.addTab(help_scroll, "Scan && settings")
 
     window.setCentralWidget(central)
     w["search"].textChanged.connect(lambda _: refresh_items(state))
@@ -1900,10 +2235,10 @@ def build_window(state):
     w["show_removed"].toggled.connect(lambda _: refresh_items(state))
     w["items"].itemChanged.connect(lambda item: on_item_edited(state, item))
     sold.clicked.connect(lambda: mark_selected(state, "sold"))
-    stamped.clicked.connect(lambda: mark_selected(state, "stamped"))
+    stamped.triggered.connect(lambda: mark_selected(state, "stamped"))
     update_names.clicked.connect(lambda: start_names_refresh(state))
-    delete.clicked.connect(lambda: delete_selected(state))
-    clear.clicked.connect(lambda: clear_all_items(state))
+    delete.triggered.connect(lambda: delete_selected(state))
+    clear.triggered.connect(lambda: clear_all_items(state))
     delete_key = QShortcut(QKeySequence(QKeySequence.Delete), w["items"])
     delete_key.setContext(Qt.WidgetShortcut)
     delete_key.activated.connect(lambda: delete_selected(state))

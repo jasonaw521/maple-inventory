@@ -3,10 +3,11 @@ Dark theme for the MapleStory inventory manager (main window, dialogs, overlay).
 One Qt style sheet plus the colours, so every window looks the same.
 """
 
-BG = "#14161c"          # window background
+BG = "#121419"          # window background
 PANEL = "#1c1f27"       # cards, tables
 PANEL_2 = "#232733"     # alternate rows, hover
-BORDER = "#2c3140"
+BORDER = "#2a2f3b"
+HAIRLINE = "#23262f"    # row separators
 TEXT = "#e6e8ee"
 MUTED = "#8a90a0"
 ACCENT = "#ff9b3d"      # maple orange
@@ -14,6 +15,7 @@ GOOD = "#4cd08a"        # in the item list / read
 WARN = "#f5b942"        # not in the list / needs typing
 BAD = "#ff5c6c"         # refused
 UNTRADABLE = "#ffaa00"  # same orange as the game's "Untradable" line
+ACCENT_TINT = "#3a2a17" # selected rows, checked toggles
 FONT = "Segoe UI"
 
 QSS = f"""
@@ -21,11 +23,12 @@ QSS = f"""
 QMainWindow, QDialog, QWidget#page {{ background: {BG}; }}
 QToolTip {{ background: {PANEL_2}; color: {TEXT}; border: 1px solid {BORDER}; padding: 4px; }}
 
-QTabWidget::pane {{ border: 1px solid {BORDER}; border-radius: 8px; background: {BG}; top: -1px; }}
-QTabBar::tab {{ background: transparent; color: {MUTED}; padding: 8px 16px; margin-right: 2px;
-               border: none; border-bottom: 2px solid transparent; }}
-QTabBar::tab:selected {{ color: {TEXT}; border-bottom: 2px solid {ACCENT}; }}
-QTabBar::tab:hover {{ color: {TEXT}; }}
+QTabWidget::pane {{ border: none; background: {BG}; top: 6px; }}
+QTabBar {{ qproperty-drawBase: 0; }}
+QTabBar::tab {{ background: transparent; color: {MUTED}; padding: 7px 16px; margin-right: 4px;
+               border: 1px solid transparent; border-radius: 8px; font-weight: 600; }}
+QTabBar::tab:selected {{ color: {TEXT}; background: {PANEL_2}; border-color: {BORDER}; }}
+QTabBar::tab:hover:!selected {{ color: {TEXT}; background: {PANEL}; }}
 
 QPushButton {{ background: {PANEL_2}; border: 1px solid {BORDER}; border-radius: 6px;
               padding: 6px 12px; }}
@@ -35,6 +38,26 @@ QPushButton#primary {{ background: {ACCENT}; color: #1a1205; border: none; font-
 QPushButton#primary:hover {{ background: #ffb066; }}
 QPushButton#danger {{ color: {BAD}; }}
 QPushButton#danger:hover {{ border-color: {BAD}; }}
+QPushButton#ghost {{ background: transparent; border: 1px solid transparent; color: {MUTED}; }}
+QPushButton#ghost:hover {{ color: {TEXT}; background: {PANEL}; border-color: {BORDER}; }}
+QPushButton#toggle {{ background: transparent; border: 1px solid {BORDER}; border-radius: 14px;
+                     padding: 5px 12px; color: {MUTED}; }}
+QPushButton#toggle:hover {{ color: {TEXT}; }}
+QPushButton#toggle:checked {{ background: {ACCENT_TINT}; border-color: {ACCENT}; color: {TEXT}; }}
+QPushButton::menu-indicator {{ image: none; width: 0; }}
+QPushButton:disabled {{ color: {MUTED}; border-color: {PANEL_2}; }}
+
+QMenu {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: 8px; padding: 4px; }}
+QMenu::item {{ padding: 6px 22px 6px 12px; border-radius: 5px; }}
+QMenu::item:selected {{ background: {PANEL_2}; }}
+QMenu::item:disabled {{ color: {MUTED}; }}
+QMenu::separator {{ height: 1px; background: {BORDER}; margin: 4px 6px; }}
+QMenu::indicator {{ width: 14px; height: 14px; margin-left: 4px; }}
+
+QSlider::groove:horizontal {{ height: 4px; background: {BORDER}; border-radius: 2px; }}
+QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 2px; }}
+QSlider::handle:horizontal {{ background: {TEXT}; width: 14px; height: 14px; margin: -5px 0;
+                             border-radius: 7px; }}
 
 QLineEdit, QComboBox, QTextEdit, QListWidget {{
     background: {PANEL}; border: 1px solid {BORDER}; border-radius: 6px; padding: 5px 8px;
@@ -52,13 +75,18 @@ QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; }}
 QGroupBox {{ border: 1px solid {BORDER}; border-radius: 8px; margin-top: 14px; padding: 10px; }}
 QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; color: {MUTED}; }}
 
-QTableWidget {{ background: {PANEL}; alternate-background-color: {PANEL_2}; border: 1px solid {BORDER};
-               border-radius: 8px; gridline-color: transparent;
-               selection-background-color: #3a2a17; selection-color: {TEXT}; }}
-QHeaderView {{ background: {BG}; border: none; }}
-QHeaderView::section {{ background: {BG}; color: {MUTED}; border: none;
-                       border-bottom: 1px solid {BORDER}; padding: 6px 8px; font-weight: 600; }}
-QTableCornerButton::section {{ background: {BG}; border: none; }}
+QTableWidget {{ background: {PANEL}; alternate-background-color: #1f222b; border: 1px solid {BORDER};
+               border-radius: 10px; gridline-color: transparent; outline: 0;
+               selection-background-color: {ACCENT_TINT}; selection-color: {TEXT}; }}
+QTableWidget::item {{ padding: 0 6px; border-bottom: 1px solid {HAIRLINE}; }}
+QTableWidget::item:selected {{ background: {ACCENT_TINT}; }}
+QHeaderView {{ background: {PANEL}; border: none; border-top-left-radius: 10px;
+              border-top-right-radius: 10px; }}
+QHeaderView::section {{ background: {PANEL}; color: {MUTED}; border: none;
+                       border-bottom: 1px solid {BORDER}; padding: 8px 8px; font-size: 9pt;
+                       font-weight: 600; }}
+QHeaderView::section:hover {{ color: {TEXT}; }}
+QTableCornerButton::section {{ background: {PANEL}; border: none; }}
 
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
 QScrollBar::handle:vertical {{ background: {BORDER}; border-radius: 4px; min-height: 30px; }}
@@ -68,8 +96,19 @@ QScrollBar::handle:horizontal {{ background: {BORDER}; border-radius: 4px; min-w
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 QScrollArea {{ border: none; background: transparent; }}
 
-QLabel#status {{ font-size: 11pt; font-weight: 600; padding: 4px 2px; }}
+QLabel#status {{ font-size: 10pt; color: {TEXT}; background: {PANEL}; border: 1px solid {BORDER};
+                 border-radius: 8px; padding: 6px 12px; }}
 QLabel#muted {{ color: {MUTED}; }}
+QLabel#title {{ font-size: 17pt; font-weight: 700; }}
+QLabel#subtitle {{ color: {MUTED}; font-size: 10pt; }}
+QLabel#section {{ color: {MUTED}; font-size: 9pt; font-weight: 600; padding-top: 2px; }}
+QFrame#card {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: 10px; }}
+QFrame#card QLabel {{ background: transparent; border: none; }}
+QLabel#statValue {{ font-size: 16pt; font-weight: 700; }}
+QLabel#statLabel {{ color: {MUTED}; font-size: 9pt; }}
+QLabel#statNote {{ color: {MUTED}; font-size: 8.5pt; }}
+QLabel#note {{ color: {MUTED}; background: {PANEL}; border-left: 3px solid {WARN};
+               border-radius: 4px; padding: 6px 10px; }}
 QLabel#chip {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: 12px;
               padding: 4px 12px; }}
 QMessageBox, QInputDialog {{ background: {BG}; }}

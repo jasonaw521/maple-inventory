@@ -61,6 +61,25 @@ $0 for everything above except the optional code signing (~$10/month or more).
   recordings (410 MB) and data\.
 - GitHub CLI 2.108 installed with winget (free). Jason logged in himself (`gh auth login`, normal window).
 
+## Done Dec 30
+- Scroll fix: after a full-page scroll (no rows shared with page 1, most items copies of page-1
+  items) the scanner took the jump for a sort and dropped page 1. It now reads the inventory
+  scrollbar thumb (x = 186 px right of the slots, track (231, 231, 231) from 12 to 187 px down):
+  a view counts as "items moved" only if the thumb did not move. Thumb hidden by the cursor =
+  never a move. Test: "page scroll" checks in test_scan.py.
+- UI refresh (Jason: "clumsy to read after a scan, not sleek"):
+  - Approve dialog: a header line, cards (new items with rough market value, untradeable,
+    marked removed, names still needed), one table of every item in the scan with icon,
+    quantity, a coloured change badge (New / Untradeable / Remove / Already owned), value and
+    list check. Notes explain partial scans. The log is folded behind "Show scan log".
+  - Main window: stat cards (market value, owned, value at risk (click = filter), paid,
+    untradeable, not in list); pill tabs; toggle pills for At risk / Group by name / Show
+    removed; Update prices is the main button; Mark stamped / Delete / Clear all moved under
+    More. A Columns menu hides little-used columns (saved in settings.json as hidden_items /
+    hidden_groups). Trend shows "▲ 44%" (full text on hover, sorts by number); Action shows
+    "● Sell now" in colour (Hold / Keep in grey).
+  - Not checked live yet: rendered offscreen only.
+
 ## Next Session Start Here
 0. Done Dec 29: private repo https://github.com/jasonaw521/maple-inventory (branch `main`,
    gh logged in as jasonaw521, HTTPS + gh credential helper). Commit and push after each change.
