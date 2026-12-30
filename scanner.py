@@ -25,11 +25,16 @@ import tooltip_reader as tr
 VIEW_EVERY_SECONDS = 0.3     # how often to refresh the view while the cursor is off the slots
 TOOLTIP_WAIT_SECONDS = 0.75  # how long to wait for a tooltip after the cursor rests
 MAX_SCAN_SECONDS = 15 * 60
+# Save only items the cursor rested on (Jason, Dec 31): the grid reader still follows the
+# rows (for the dots and the "whole tab" check), but a slot nobody hovered is not saved.
+# Set False to go back to counting every slot seen once the slot linking is trusted.
+SAVE_HOVERED_ONLY = True
 
 
 # ---------- Session ----------
-def new_session():
+def new_session(hovered_only=False):
     return {
+        "hovered_only": hovered_only,  # save only hovered slots (see SAVE_HOVERED_ONLY)
         "tabs": {},          # tab -> {"segments": [{absolute_row: (5 keys)}]}
         "current": None,     # {"tab", "segment", "offset", "view", "origin"}
         "hovers": {},        # (tab, segment, absolute_row, column) -> {"key", "name", "band"}
@@ -261,9 +266,12 @@ def restart_tab(session, tab):
     unread title lines, and how many copies of each picture showed Untradable."""
     kept = session["kept"].setdefault(tab, {})
     untradable = {}                     # copies seen as Untradable in this layout
+    hovered = {}                        # copies hovered in this layout
     for place in [p for p in session["hovers"] if p[0] == tab]:
         hover = session["hovers"].pop(place)
-        k = kept.setdefault(hover["key"], {"names": set(), "untradable": 0, "lines": None})
+        hovered[hover["key"]] = hovered.get(hover["key"], 0) + 1
+        k = kept.setdefault(hover["key"], {"names": set(), "untradable": 0, "lines": None,
+                                           "hovered": 0})
         if hover["name"]:
             k["names"].add(hover["name"])
         elif k["lines"] is None:
@@ -272,6 +280,8 @@ def restart_tab(session, tab):
             untradable[hover["key"]] = untradable.get(hover["key"], 0) + 1
     for key, n in untradable.items():   # the same copy may be hovered again after a move
         kept[key]["untradable"] = max(kept[key]["untradable"], n)
+    for key, n in hovered.items():
+        kept[key]["hovered"] = max(kept[key].get("hovered", 0), n)
     session["tabs"][tab] = {"segments": [{}], "thumbs": []}
     session["moved_tabs"].add(tab)
     session["current"] = None
@@ -350,7 +360,12 @@ def finish(session, known_icons, model=None, names=None):
     picture -> name link, if that picture only ever had one name. Otherwise it
     is "unknown". Unreadable hovers are grouped by picture for typing; with the
     item-name list, each gets the listed names that fit its picture
-    ("suggestions", fewest unlearned letters first)."""
+    ("suggestions", fewest unlearned letters first).
+
+    With session["hovered_only"], only hovered slots are in the summary; the
+    others are counted in the tab's "unhovered". Copies hovered before a move
+    are added back (as many as the most hovered in one layout), without a slot."""
+    hovered_only = session.get("hovered_only", False)
     hovered_names = named_keys(session)
     unread, unread_tab = {}, {}
     tabs = {}
@@ -361,13 +376,18 @@ def finish(session, known_icons, model=None, names=None):
         for place, hover in session["hovers"].items():
             if place[0] == tab and hover.get("untradable") and hover["key"] in untradable_left:
                 untradable_left[hover["key"]] -= 1
-        slots = []
+        slots, unhovered, hovered_now = [], 0, {}
         for segment, rows in enumerate(info["segments"]):
             for row in sorted(rows):
                 for column, key in enumerate(rows[row]):
                     if key is None:
                         continue
                     hover = session["hovers"].get((tab, segment, row, column))
+                    if hovered_only and not hover:
+                        unhovered += 1
+                        continue
+                    if hover:
+                        hovered_now[key] = hovered_now.get(key, 0) + 1
                     if hover and hover["name"]:
                         name, how = hover["name"], "hovered"
                     elif len(hovered_names.get(key, ())) == 1:
@@ -389,8 +409,29 @@ def finish(session, known_icons, model=None, names=None):
                     slots.append({"tab": tab, "segment": segment, "row": row,
                                   "column": column, "key": key, "name": name, "how": how,
                                   "badge": badge, "untradable": untradable})
+        if hovered_only:
+            for key, k in kept.items():
+                for _ in range(k.get("hovered", 0) - hovered_now.get(key, 0)):
+                    if len(hovered_names.get(key, ())) == 1:
+                        name, how = next(iter(hovered_names[key])), "hovered"
+                    elif k["lines"] is not None:
+                        name, how = None, "unreadable"
+                        unread.setdefault(key, k["lines"])
+                        unread_tab.setdefault(key, tab)
+                    else:
+                        name, how = None, "unknown"
+                    picture = session["pictures"].get(key)
+                    badge = None if picture is None else ig.slot_badge(picture)
+                    untradable = badge == "A"
+                    if untradable_left.get(key, 0) > 0:
+                        untradable_left[key] -= 1
+                        untradable = True
+                    slots.append({"tab": tab, "segment": None, "row": None, "column": None,
+                                  "key": key, "name": name, "how": how,
+                                  "badge": badge, "untradable": untradable})
         tabs[tab] = {"slots": slots, "parts": len(info["segments"]),
-                     "moved": tab in session.get("moved_tabs", ())}
+                     "moved": tab in session.get("moved_tabs", ()),
+                     "unhovered": unhovered}
     suggestions = {}
     if model is not None and names is not None:
         for key, band in unread.items():
@@ -419,7 +460,7 @@ def view_marks(session):
                 badge = ig.slot_badge(current["view"]["pictures"][key])
                 kind = ("untradable" if hover.get("untradable") or badge == "A" else
                         "read" if hover["name"] or key in named else "unread")
-            elif key in named:
+            elif key in named and not session.get("hovered_only"):
                 kind = "known"
             else:
                 continue
@@ -521,7 +562,7 @@ def step(live, user32, screen, model, names, now):
         if ig.find_grid(rgb) is None:
             play(live, "error")
             return [("error", "No inventory window found. Open the inventory, then press F8.")]
-        live.update(scanning=True, window=window, session=new_session(), misses=0,
+        live.update(scanning=True, window=window, session=new_session(SAVE_HOVERED_ONLY), misses=0,
                     hover=hr.new_hover_state(), first=None, last_view=0.0, started=now)
         play(live, "start")
         events.append(("started", "Scan started. Move the cursor off the slots, then hover items.",

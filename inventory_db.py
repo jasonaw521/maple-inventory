@@ -12,7 +12,8 @@ Tables
 
 Removal rule (from the handoff): an item is only marked removed by a scan that
 covered the whole tab, and only if every occupied slot in that scan was
-identified; a partial scan only adds.
+identified (and, when only hovered items are saved, every occupied slot was
+hovered); a partial scan only adds.
 """
 
 import io
@@ -245,6 +246,10 @@ def plan_changes(con, summary, whole_tabs):
             if unnamed:
                 plan["removal_blocked"] = (f"{unnamed} slot(s) weren't identified, so nothing "
                                            "is marked removed this time.")
+            elif info.get("unhovered"):
+                plan["removal_blocked"] = (f"{info['unhovered']} slot(s) weren't hovered, so "
+                                           "nothing is marked removed this time. Hover every "
+                                           "item to clear sold ones.")
             elif info.get("moved"):
                 plan["removal_blocked"] = ("Items were moved during the scan, so nothing is "
                                            "marked removed this time. Scan again without "

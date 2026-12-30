@@ -86,6 +86,16 @@ $0 for everything above except the optional code signing (~$10/month or more).
     "● Sell now" in colour (Hold / Keep in grey).
   - Not checked live yet: rendered offscreen only.
 
+## Done Dec 31
+- **Save only hovered items.** The live test still showed extra copies after scrolling: the
+  grid reader counted the same items more than once. Until there's a stored item database to
+  check against, a scan saves **only slots the cursor rested on** (`SAVE_HOVERED_ONLY` in
+  scanner.py; set False to count every slot seen again). The grid reader still follows rows
+  for the dots and slot positions. Same-picture slots no longer get a grey "no hover needed"
+  ring. "Whole tab" removal only runs if every occupied slot seen was hovered.
+  - Still open: the grid duplicates themselves (scroll linking). Needs a Scan log from a
+    scroll that went wrong to find the cause.
+
 ## Plan v2 (decided Dec 30, evening)
 Re-scoped after Snail Street (snailstreet.finance) launched: it beats this app on forecasts
 and crowd-sourced data, but its screen reader is weaker (the user's judgment). This app leans
@@ -112,5 +122,7 @@ friends), packaging, CSV export (trivial, any time). Cozy Markets source: when t
 - Repo is public (Dec 30), commits use the GitHub noreply address. Commit and push after
   each change.
 - Follow "Plan v2" above: step 1 (live test) first, then build steps 2-4 in order.
+- Live test, Dec 31: scans now save hovered items only. Re-test a long-tab scroll scan;
+  "New items" should equal the number of items hovered.
 - Cozy Markets key: applied Dec 30. When it arrives, the user pastes the rules and API docs
   (the site refuses automated reading), then build per SOURCE-COMPARE-PLAN.md.

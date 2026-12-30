@@ -563,6 +563,55 @@ def long_tab_test():
     check("hover moved with its slot", ("Deco", 0, 6, 0) in session["hovers"], True)
     check("current view renumbered", (session["current"]["segment"],
                                       session["current"]["offset"]), (0, 5))
+
+    # Jason, Dec 31: save only hovered items. Slots never hovered are left out
+    # (counted as "unhovered"), a slot hovered twice counts once, and no "known" dots.
+    def hover(session, row, column, name):
+        current = session["current"]
+        key = current["view"]["keys"][row][column]
+        session["hovers"][("Deco", current["segment"], current["offset"] + row, column)] = {
+            "key": key, "name": name, "lines": None, "untradable": False}
+        return key
+
+    session = scanner.new_session(hovered_only=True)
+    hovered = set()
+    for offset, slots in ((0, [(0, 0), (1, 2), (5, 4)]), (6, [(0, 1), (3, 3)]),
+                          (8, [(0, 0)]), (2, []), (0, [(0, 0)]), (6, [(0, 1)])):
+        scanner.take_view(session, frame_at(offset), FAR)
+        for row, column in slots:
+            hover(session, row, column, f"Item {offset + row}-{column}")
+            hovered.add((offset + row, column))
+    summary = scanner.finish(session, {})
+    info = summary["tabs"]["Deco"]
+    seen = {r for o in (0, 6, 8, 2) for r in range(o, o + ig.ROWS)}
+    occupied_seen = sum(1 for r in seen for p in tab[r] if p is not empty)
+    check("hovered only: slots saved", len(info["slots"]), len(hovered))
+    check("hovered only: all hovered", {s["how"] for s in info["slots"]}, {"hovered"})
+    check("hovered only: unhovered counted", info["unhovered"], occupied_seen - len(hovered))
+    check("hovered only: no 'known' dots",
+          [k for _, _, k in scanner.view_marks(session) if k == "known"], [])
+    import tempfile
+    import inventory_db as db
+    with tempfile.TemporaryDirectory() as folder:
+        con = db.connect(Path(folder) / "test.db")
+        plans = db.plan_changes(con, summary, {"Deco"})
+        check("hovered only: adds just the hovered", sum(n for _, _, n in plans["Deco"]["add"]),
+              len(hovered))
+        check("hovered only: whole tab with unhovered slots removes nothing",
+              (plans["Deco"]["remove"], "hovered" in (plans["Deco"]["removal_blocked"] or "")),
+              ([], True))
+        con.close()
+
+    # Items moved mid-scan: copies hovered before the move are kept, and hovering
+    # one of them again afterwards doesn't count it twice.
+    session = scanner.new_session(hovered_only=True)
+    scanner.take_view(session, frame_at(0), FAR)
+    keys = [hover(session, 0, c, f"Pre {c}") for c in range(3)]
+    scanner.restart_tab(session, "Deco")
+    scanner.take_view(session, frame_at(0), FAR)
+    hover(session, 0, 0, "Pre 0")
+    summary = scanner.finish(session, {})
+    check("moved, hovered only: copies kept once", len(summary["tabs"]["Deco"]["slots"]), 3)
     return problems
 
 

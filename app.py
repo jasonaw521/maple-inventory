@@ -1609,9 +1609,9 @@ def typing_row(state, summary, key):
 def show_summary(state, session):
     summary = scanner.finish(session, db.known_icons(state["con"]), state["model"],
                              state.get("names"))
-    if not summary["tabs"]:
+    if not any(info["slots"] for info in summary["tabs"].values()):
         QMessageBox.information(state["window"], "Scan finished",
-                                "No slots were seen, so there is nothing to save.\n\n"
+                                "No items were hovered, so there is nothing to save.\n\n"
                                 + "\n".join(summary["log"][-10:]))
         return
     dialog = QDialog(state["window"])
@@ -1628,8 +1628,11 @@ def show_summary(state, session):
         how = {}
         for slot in info["slots"]:
             how[slot["how"]] = how.get(slot["how"], 0) + 1
-        seen_bits.append(f"{tab} tab \u00b7 {len(info['slots'])} slots seen ("
-                         + ", ".join(f"{n} {k}" for k, n in sorted(how.items())) + ")")
+        bit = (f"{tab} tab \u00b7 {len(info['slots'])} hovered ("
+               + ", ".join(f"{n} {k}" for k, n in sorted(how.items())) + ")")
+        if info.get("unhovered"):
+            bit += f" \u00b7 {info['unhovered']} not hovered (not saved)"
+        seen_bits.append(bit)
     subtitle = QLabel("   |   ".join(seen_bits))
     subtitle.setObjectName("subtitle")
     subtitle.setWordWrap(True)
@@ -1706,7 +1709,7 @@ def show_summary(state, session):
     whole = {}
     for tab in summary["tabs"]:
         whole[tab] = QCheckBox(f"Whole {tab} tab")
-        whole[tab].setToolTip("Tick only if you went through every row of the tab: then items "
+        whole[tab].setToolTip("Tick only if you hovered every item in the tab: then items "
                               "not seen are marked removed (sold, dropped, stamped).")
         bottom.addWidget(whole[tab])
     log_button = QPushButton("Show scan log")
@@ -2101,16 +2104,16 @@ def build_window(state):
         "<li>Rest the cursor on each item. The overlay shows its icon and name, and a ring "
         "flashes on the slot. Soft pop / green: read. Low double tap / amber: needs its name "
         "typed at the end. Orange: untradeable. No sound: not counted (the overlay says why). "
-        "A dot stays on each read slot (grey ring: same picture as a read one, no hover "
-        "needed).</li>"
+        "A dot stays on each read slot.</li>"
         "<li>If you sort or move items during a scan, the app notices, keeps the names read so "
         "far and restarts the layout: scroll through the tab again. Nothing is marked removed "
         "after such a scan.</li>"
         "<li>After scrolling or switching tabs, move the cursor off the slots once (e.g. onto the "
         "scrollbar) so the app sees the new rows.</li>"
-        "<li>Items with the exact same picture as a hovered one need no hover of their own.</li>"
+        "<li>Only items you hover are saved: hover every copy you want tracked, even "
+        "identical ones.</li>"
         "<li>Press <b>F8</b> again, then approve the summary here. Tick 'whole tab' only if you "
-        "went through every row; only then are missing items marked removed.</li></ol>"
+        "hovered every item; only then are missing items marked removed.</li></ol>"
         "<p>Screen pixels only: the app never touches the game or sends it input, and it only "
         "captures between your two F8 presses while the game is in front.</p>"
         f"<p><b>Item list</b>: names are checked against a list of Classic World items. "
