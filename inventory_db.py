@@ -8,6 +8,7 @@ Tables
   history  added / removed / edited events
   price_lookups  item name -> meso.watch slug, and when it was last looked up
   prices   at most one price snapshot per item, source and day (see market.py)
+  watchlist, boxes, box_items, value_history   see tracker.py
 
 Removal rule (from the handoff): an item is only marked removed by a scan that
 covered the whole tab, and only if every occupied slot in that scan was
@@ -90,6 +91,37 @@ CREATE TABLE IF NOT EXISTS prices (
     listings INTEGER,
     cheapest REAL,
     PRIMARY KEY (name, source, day)
+);
+CREATE TABLE IF NOT EXISTS watchlist (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    game_id INTEGER,
+    target REAL,
+    note TEXT,
+    added_at TEXT
+);
+CREATE TABLE IF NOT EXISTS boxes (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    cost REAL,
+    note TEXT,
+    created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS box_items (
+    box_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    game_id INTEGER,
+    chance REAL,
+    PRIMARY KEY (box_id, name)
+);
+CREATE TABLE IF NOT EXISTS value_history (
+    day TEXT PRIMARY KEY,
+    at TEXT NOT NULL,
+    value REAL,
+    cost REAL,
+    items INTEGER,
+    priced INTEGER,
+    by_category TEXT
 );
 """
 

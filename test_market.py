@@ -249,6 +249,78 @@ def main():
         "few sales: may take time to sell"))
     check("keep", portfolio.action({**owned, "category": "keep"}, hot, 3, dec30)[0], "Keep")
 
+    print("Watchlist, boxes, value over time, selling:")
+    import tracker
+    with tempfile.TemporaryDirectory() as folder:
+        con = db.connect(Path(folder) / "t.db")
+        tracker.watch_add(con, "Dark Seraphim", 1702000, 1_500_000)
+        tracker.watch_add(con, "Blue Bandana", 1002000)
+        tracker.watch_add(con, "Dark Seraphim", 1702000)          # again: target kept
+        rows = {r["name"]: r for r in tracker.watch_list(con)}
+        check("watchlist: 2 rows, target kept", (len(rows), rows["Dark Seraphim"]["target"]),
+              (2, 1_500_000))
+        prices = {"Dark Seraphim": {"typical": 2_000_000, "cheapest": 1_450_000},
+                  "Blue Bandana": {"typical": 100_000, "cheapest": 95_000}}
+        check("deal: under target", tracker.deal(rows["Dark Seraphim"],
+                                                 prices["Dark Seraphim"])[0], True)
+        check("no deal: 5% under typical", tracker.deal(rows["Blue Bandana"],
+                                                        prices["Blue Bandana"])[0], False)
+        check("deal: 20% under typical", tracker.deal(
+            rows["Blue Bandana"], {"typical": 100_000, "cheapest": 80_000})[0], True)
+        check("deals list", [r["name"] for r, _ in tracker.deals(con, prices)], ["Dark Seraphim"])
+        tracker.watch_remove(con, ["Blue Bandana"])
+        check("removed", len(tracker.watch_list(con)), 1)
+
+        box = tracker.box_save(con, "Winter Box", 2_000_000)
+        tracker.box_add_item(con, box, "A", 1, 10)
+        tracker.box_add_item(con, box, "B", 2, None)
+        tracker.box_add_item(con, box, "C", 3, None)
+        rows = tracker.box_items(con, box)
+        probs, note = tracker.chances(rows)
+        check("chances: 10% given, rest shared", [round(p, 3) for p in probs], [0.1, 0.45, 0.45])
+        boxed = tracker.box_value(rows, {"A": {"typical": 10_000_000}, "B": {"typical": 1_000_000},
+                                         "C": {"typical": 200_000}}, 2_000_000)
+        check("expected value", round(boxed["ev"]), 1_540_000)
+        check("chance one box beats its cost", round(boxed["profit_chance"], 2), 0.1)
+        boxed = tracker.box_value(rows, {"A": {"typical": 10_000_000}})
+        check("missing prices noted", (boxed["missing"], "left out" in boxed["note"]),
+              (["B", "C"], True))
+        check("chances over 100% scaled", [round(p, 2) for p in tracker.chances(
+            [{"chance": 80}, {"chance": 80}])[0]], [0.5, 0.5])
+
+        items = [{"name": "A", "status": "owned", "category": "pure"},
+                 {"name": "B", "status": "owned", "category": "flip", "price_paid": 500_000},
+                 {"name": "C", "status": "sold", "category": "flip"}]
+        day1, day2 = datetime(2026, 12, 30, 10), datetime(2026, 12, 31, 10)
+        tracker.record_value(con, items, {"A": {"typical": 1_000_000}, "B": {"typical": 600_000}},
+                             day1)
+        tracker.record_value(con, items, {"A": {"typical": 900_000}}, day1 + timedelta(hours=3))
+        tracker.record_value(con, items, {"A": {"typical": 1_100_000}, "B": {"typical": 700_000}},
+                             day2)
+        series = tracker.value_series(con)
+        check("value history: one row per day, latest kept",
+              [(r["day"], r["value"], r["priced"]) for r in series],
+              [("2026-12-30", 900_000, 1), ("2026-12-31", 1_800_000, 2)])
+        check("cost: flip price paid only", series[-1]["cost"], 500_000)
+        market.save(con, {"A": {"typical": 1, "cheapest": 2}}, day1, source=market.MESOS)
+        market.save(con, {"A": market.from_mesowatch({"slug": "a", "market":
+                    {"typical": 5}})}, day1)
+        market.save(con, {"A": market.from_mesowatch({"slug": "a", "market": {"typical": 7}})},
+                    day2)
+        check("item series: mesos.watch preferred per day",
+              tracker.item_series(con, "A"), [("2026-12-30", 1, 2), ("2026-12-31", 7, None)])
+        con.close()
+    check("undercut 234,999", tracker.undercut(234_999), 233_000)
+    check("undercut 2,000,000", tracker.undercut(2_000_000), 1_990_000)
+    check("undercut 950", tracker.undercut(950), 900)
+    check("supply: 44 listings, 3,827 sales/30d (hours)",
+          round(tracker.supply_hours({"listings": 44, "sales_30d": 3827}), 1), 8.3)
+    advice = tracker.sell_advice({"typical": 163_000, "cheapest": 234_999, "listings": 44,
+                                  "sales_30d": 3827})
+    check("sell advice: list at", advice["list_at"], 233_000)
+    check("sell advice: below-usual warning", "below its usual" in tracker.sell_advice(
+        {"typical": 200_000, "cheapest": 150_000})["text"], True)
+
     print("Database:")
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "old.db"

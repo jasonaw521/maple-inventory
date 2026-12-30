@@ -17,7 +17,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 CUSTOM_DIR = HERE / "sounds"
 RATE = 44100
-NAMES = ("start", "read", "unread", "finish", "error", "moved")
+NAMES = ("start", "read", "unread", "finish", "error", "moved", "deal")
 
 # Each sound: list of notes (start seconds, frequency Hz, length seconds, loudness 0-1).
 NOTES = {
@@ -28,6 +28,8 @@ NOTES = {
                (0.22, 523.3, 0.65, 0.85)],                                    # G5 E5 C5, resolving
     "error": [(0.00, 329.6, 0.28, 0.6)],                                      # one soft low E4
     "moved": [(0.00, 880.0, 0.20, 0.6), (0.12, 659.3, 0.30, 0.6)],            # A5 -> E5, a "notice"
+    "deal": [(0.00, 1046.5, 0.18, 0.6), (0.08, 1318.5, 0.18, 0.6),
+             (0.16, 1568.0, 0.40, 0.7)],                                      # C6 E6 G6: a deal
 }
 LOUDEST = 0.5          # peak level at volume 100 (of full scale), so it's never harsh
 

@@ -268,6 +268,43 @@ explainable:
   app follows the same limits as for MesoWatch: owned items only, one daily snapshot, kept
   locally, deletable.
 
+## Built Dec 30 (evening): sell helper, buy watchlist, box value, value over time
+Jason chose 1, 3, 4 and 6. Price alerts were skipped because mesos.watch already alerts via
+Discord.
+- **tracker.py (new):**
+  - Watchlist CRUD, and `deal`: cheapest ask ≤ target, or ≥ 15% under the 30-day typical.
+  - Boxes: `chances` (typed %, the rest shared equally, scaled if over 100%), `box_value`
+    (expected value, range, chance one box beats its cost, missing prices noted).
+  - `record_value` / `value_series`: one inventory-value row per day.
+  - `item_series`: mesos.watch preferred per day.
+  - `undercut`, `supply_hours` (listings ÷ sales per hour), `sell_advice`.
+- **Tables:** watchlist, boxes, box_items, value_history.
+- **Price refresh:** prices owned + watchlist + box items in the same batched mesos.watch call.
+  After each refresh it records the day's value and announces new deals (status line, scan
+  log, "deal" chime).
+- **app.py:**
+  - Inventory gets List at and Supply columns. The Listings window shows sell advice.
+  - New tabs:
+    - **Watchlist:** add by name with autocomplete, optional target, deal highlight,
+      cheapest-at channel and room (held in memory from the latest call, never stored).
+    - **Boxes:** new or delete box, cost, items with optional chance, expected value.
+    - **Value:** total-value line chart with a day table, plus a per-item chart (typical +
+      lowest ask) with its table.
+- **charts.py (new):** QtCharts, styled per the dataviz skill.
+  - Palette validated: blue #338ced and orange #e76624 on #1c1f27 pass every check.
+  - One axis, 2px lines, 8px markers with a surface ring, hairline grid.
+  - Legend plus end labels for 2 lines; hover tooltips.
+  - Axis labels in k/m.
+- **Tests:** test_market ALL OK (+19 tracker checks); test_scan 0 wrong, 0 problems;
+  test_names ALL OK. Offscreen check of all three tabs (made-up data, temp files) passed,
+  screenshots reviewed.
+
+## One-month mesos.watch trial (started Dec 30)
+- Decide at the end of January. Track:
+  - calls used a day (shown after each update);
+  - whether "Sell now" was right;
+  - watchlist deals bought and their profit.
+
 ## Next Session Start Here
 1. **mesos.watch:** Jason reads https://mesos.watch/plans, /api and /terms in his browser, or
    pastes them here. Decide only once these are known:
