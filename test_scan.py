@@ -105,9 +105,15 @@ def scrolling_test():
         problems += not ok
         print(f"    scrolled to row {top + 1}: linked as part {got[0] + 1}, row {got[1] + 1}"
               f" {'ok' if ok else 'WRONG'}")
-    # A jump with no overlap must start a new part, not be forced in.
-    jump = [row[::-1] for row in pictures]          # rows never seen before
-    assert not any(all(np.array_equal(a, b) for a, b in zip(j, t)) for j in jump for t in tall)
+    # A jump with no overlap must start a new part, not be forced in. Its rows hold
+    # pictures never seen (from another tab's recording); the same pictures in a new
+    # order would count as items moved (see moved_test).
+    other = load(HERE / "recordings" / "20261229_044524" / "grid.png")
+    other_origin = ig.find_grid(other)
+    jump = [[ig.slot_picture(other, other_origin, r, c).copy() for c in range(5)]
+            for r in range(6)]
+    seen = {ig.picture_key(p) for row in tall for p in row}
+    assert not any(ig.picture_key(p) in seen for row in jump for p in row if not ig.is_empty(p))
     scanner.take_view(session, paint_view(grid, origin, jump), FAR)
     rows = session["tabs"]["Deco"]["segments"]
     print(f"    after a jump with no overlap: {len(rows)} parts (expect 2)")
@@ -119,10 +125,9 @@ def scrolling_test():
     return problems
 
 
-def deco_summary(model, drop=None, forget=None, names=None):
-    """Summary of the Deco recording replayed; drop = (row, col) to remove from the
-    view (as if sold); forget = (row, col) to leave unidentified; names = the
-    item-name list (tie-break while reading, suggestions for unread names)."""
+def deco_session(model, names=None):
+    """The Deco recording replayed into a scan session (all 30 hovers). Returns
+    (session, grid picture)."""
     folder = HERE / "recordings" / "20261229_042713"
     grid = load(folder / "grid.png")
     log = json.loads((folder / "log.json").read_text(encoding="utf-8"))["hovers"]
@@ -141,6 +146,100 @@ def deco_summary(model, drop=None, forget=None, names=None):
             frames.append((frame, tuple(h["cursor"])))
         scanner.take_hover(session, frames[0][0], frames[0][1], frames[1][0], frames[1][1],
                            model, names)
+    return session, grid
+
+
+def name_counts(summary, tab="Deco", untradable=None):
+    counts = {}
+    for slot in summary["tabs"][tab]["slots"]:
+        if untradable is None or slot["untradable"] == untradable:
+            counts[slot["name"]] = counts.get(slot["name"], 0) + 1
+    return counts
+
+
+def moved_test(model):
+    """Items sorted / moved / sold during a scan: never counted twice."""
+    import random
+    import tempfile
+    import inventory_db as db
+    problems = 0
+
+    def check(label, got, want):
+        nonlocal problems
+        ok = got == want
+        problems += not ok
+        print(f"    {label}: {got if not isinstance(got, dict) else len(got)} "
+              f"{'ok' if ok else 'WRONG (expected ' + str(want) + ')'}")
+
+    session, grid = deco_session(model)
+    origin = ig.find_grid(grid)
+    before = scanner.finish(session, {})
+    want = name_counts(before)
+    kinds = [k for _, _, k in scanner.view_marks(session)]
+    check("marks before the move (read, untradable)",
+          (kinds.count("read"), kinds.count("untradable")), (29, 1))
+    pictures = [ig.slot_picture(grid, origin, r, c).copy() for r in range(6) for c in range(5)]
+    empty = ig.slot_picture(load(HERE / "recordings" / "20261229_044801" / "grid.png"),
+                            ig.find_grid(load(HERE / "recordings" / "20261229_044801" /
+                                              "grid.png")), 5, 4).copy()
+
+    # 1. Sorted: the same 30 items in a new order.
+    order = list(range(30))
+    random.Random(7).shuffle(order)
+    shuffled = [pictures[i] for i in order]
+    frame = paint_view(grid, origin, [shuffled[r * 5:(r + 1) * 5] for r in range(6)])
+    text = scanner.take_view(session, frame, FAR)
+    check("sorted: noticed as moved", bool(session["moved_note"]) and "moved" in text, True)
+    after = scanner.finish(session, {})
+    check("sorted: same names and counts", name_counts(after), want)
+    check("sorted: untradeable copies kept", name_counts(after, untradable=True),
+          name_counts(before, untradable=True))
+    check("sorted: one part, marked moved", (after["tabs"]["Deco"]["parts"],
+                                             after["tabs"]["Deco"]["moved"]), (1, True))
+    kinds = [k for _, _, k in scanner.view_marks(session)]
+    check("sorted: marks show 'known' (no hover needed)", kinds.count("known"), 30)
+    session["moved_note"] = None
+
+    # 2. Then two sold and the rest sorted again: counts drop by exactly those two.
+    sold = {order[3], order[17]}
+    left_over = [p for i, p in zip(order, shuffled) if i not in sold][::-1] + [empty, empty]
+    frame = paint_view(grid, origin, [left_over[r * 5:(r + 1) * 5] for r in range(6)])
+    scanner.take_view(session, frame, FAR)
+    after2 = scanner.finish(session, {})
+    want2 = dict(want)
+    for i in sold:
+        name = before["tabs"]["Deco"]["slots"][i]["name"]
+        want2[name] -= 1
+        if not want2[name]:
+            del want2[name]
+    check("two sold + sorted again: counts", name_counts(after2), want2)
+
+    # 3. Approving such a scan adds nothing twice and removes nothing.
+    with tempfile.TemporaryDirectory() as folder:
+        con = db.connect(Path(folder) / "test.db")
+        db.apply_changes(con, before, db.plan_changes(con, before, {"Deco"}))
+        plans = db.plan_changes(con, after2, {"Deco"})
+        check("approve after the move: adds",
+              plans["Deco"]["add"] + plans["Deco"]["add_untradeable"], [])
+        check("approve after the move: removes (blocked)", plans["Deco"]["remove"], [])
+        check("... and explains why", "moved" in (plans["Deco"]["removal_blocked"] or ""), True)
+        con.close()
+
+    # 4. A normal scroll with a slot that only scrolled (same order) is not a move.
+    fresh = scanner.new_session()
+    scanner.take_view(fresh, grid, FAR)
+    rows = [pictures[r * 5:(r + 1) * 5] for r in range(6)]
+    scanner.take_view(fresh, paint_view(grid, origin, rows[1:] + [[empty] * 5]), FAR)
+    check("plain scroll: not a move", (fresh["moved_tabs"], fresh["current"]["offset"]),
+          (set(), 1))
+    return problems
+
+
+def deco_summary(model, drop=None, forget=None, names=None):
+    """Summary of the Deco recording replayed; drop = (row, col) to remove from the
+    view (as if sold); forget = (row, col) to leave unidentified; names = the
+    item-name list (tie-break while reading, suggestions for unread names)."""
+    session, grid = deco_session(model, names)
     summary = scanner.finish(session, {}, model, names)
     slots = summary["tabs"]["Deco"]["slots"]
     if drop:
@@ -372,6 +471,8 @@ def main():
         wrong += replay(labels.parent, model)
     print("Scrolling:")
     problems = scrolling_test()
+    print("Items moved during a scan:")
+    problems += moved_test(model)
     print("Database:")
     problems += database_test(model)
     print("Delete and clear:")

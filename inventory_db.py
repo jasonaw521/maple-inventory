@@ -178,6 +178,10 @@ def plan_changes(con, summary, whole_tabs):
             if unnamed:
                 plan["removal_blocked"] = (f"{unnamed} slot(s) weren't identified, so nothing "
                                            "is marked removed this time.")
+            elif info.get("moved"):
+                plan["removal_blocked"] = ("Items were moved during the scan, so nothing is "
+                                           "marked removed this time. Scan again without "
+                                           "moving items to clear sold ones.")
             elif info["parts"] > 1:
                 plan["removal_blocked"] = ("The scrolled views couldn't all be linked, so "
                                            "nothing is marked removed this time.")

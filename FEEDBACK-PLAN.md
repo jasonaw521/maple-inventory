@@ -77,7 +77,43 @@ Jason's asks:
 ## Cost
 - $0. Everything is free tools already installed.
 
+## Built Dec 29 (Jason approved parts 1–3 plus the dot extra)
+- **sounds.py:** six chimes, made once per volume as WAV files in %TEMP%\maple-inventory-sounds.
+  Python can't play from memory in the background, so they're played from those files.
+  - Peaks are 0.28–0.42 of full scale at volume 100.
+  - Each sound fades to 0 at the end, so there's no click.
+  - A "Play sounds" button previews them.
+- **scanner.py:**
+  - `play()` replaces `chirp()`. Refused hovers are now silent.
+  - `looks_rearranged`, `fits_somewhere`, `restart_tab`, and `session["kept"]` (names, unread title
+    lines and untradeable counts carried across a restart).
+  - `view_marks` / `screen_marks`; tick emits ("marks", …) and ("moved", text).
+  - Hover info has the slot's `box` on screen.
+- **marker.py:** a click-through, no-focus window that is left out of screen captures. It shows
+  a fading ring on the slot just read, plus dots (grey ring = same picture as a read slot).
+- **inventory_db.plan_changes:** a tab marked "moved" never removes items, and the summary says why.
+- **app.py settings:**
+  - "Flash a ring on each slot read" and "Keep a dot on read slots".
+  - "Sounds" replaces the "Beeps" label.
+  - Volume slider (saved as `volume`).
+- **Test results:**
+  - test_scan has a new "Items moved during a scan" group (11 checks): sorted, then 2 sold and
+    sorted again, approve adds 0 and removes 0, and a plain scroll isn't a move.
+  - The scroll "jump" test now uses pictures that really are new (another tab's), because
+    reversed rows of seen pictures are a move.
+  - Results: WRONG 0, problems 0; test_names ALL OK.
+  - The offscreen check (marks drawn over the real Deco grid, settings wiring, temp files only)
+    passed.
+
 ## Next Session Start Here
-- Waiting for Jason's OK on parts 1–3, and on whether to add the "dot on every read slot" extra.
-- Build order: sounds → slot ring → rearranged detection + test → live test by Jason → commit and
-  push.
+1. **Real-desktop marker check** (click-through, no focus, 0% in capture). It needs the game
+   **not** in front, and it refused to run on Dec 29 because the game was in front. Script:
+   scratchpad `marker_desktop_check.py`. If the scratchpad is gone, rebuild it from this
+   description.
+2. **Live test by Jason:**
+   - Do the chimes sound good, and is the volume right?
+   - Do the ring and dots line up on the slots in fullscreen 1920x1080?
+   - Does hovering still work with the marks on top?
+   - Sort mid-scan: does it say "Items moved" and give the right counts?
+3. If the ring or dots don't show in fullscreen, the game is probably in exclusive fullscreen.
+   Try borderless or windowed.

@@ -5,8 +5,8 @@ MapleStory inventory manager (v1): scan by hover, view and manage items.
   py app.py --no-admin (UI only; F8 won't work while the game is in front)
 
 Scan: in the game, open the inventory tab, press F8, rest the cursor on items
-(high beep = read, mid beep = needs typing, low beep = not counted), press F8
-again, then approve the summary here. Nothing is saved before you approve.
+(soft pop = read, low double tap = needs typing; a ring flashes on the slot),
+press F8 again, then approve the summary here. Nothing is saved before you approve.
 
 Screen pixels only; captures only during a scan and only while the game is in
 front. Functions only (Qt widgets are used as-is, no subclasses).
@@ -25,14 +25,16 @@ from PySide6.QtGui import QBrush, QColor, QImage, QKeySequence, QPixmap, QShortc
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QCompleter, QDialog, QDialogButtonBox,
     QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
-    QListWidget, QMainWindow, QMessageBox, QPushButton, QScrollArea, QTableWidget,
+    QListWidget, QMainWindow, QMessageBox, QPushButton, QScrollArea, QSlider, QTableWidget,
     QTableWidgetItem, QTabWidget, QTextEdit, QVBoxLayout, QWidget)
 
 import hover_recorder as hr
 import inventory_db as db
 import item_names
+import marker
 import overlay
 import scanner
+import sounds
 import theme
 import tooltip_reader as tr
 
@@ -529,9 +531,17 @@ def on_tick(state):
         state["live"]["scanning"] = False
         set_status_text(state, f"Scan stopped by an error (details in {LOG_FILE.name}).")
         return
-    ov = state["overlay"]
+    ov, marks = state["overlay"], state["marker"]
     for event in events:
         kind = event[0]
+        if kind == "marks":
+            marker.set_marks(marks, event[1])
+            continue
+        if kind == "moved":
+            add_event(state, event[1])
+            set_status_text(state, event[1])
+            overlay.message(ov, event[1], theme.WARN)
+            continue
         if kind == "started":
             state["hover_counts"] = {}
             overlay.scan_started(ov, event[2] if len(event) > 2 else None)
@@ -552,8 +562,12 @@ def on_tick(state):
             mark = list_mark(state.get("names"), info.get("name"), info.get("tab")) \
                 if info.get("name") else ""
             overlay.hover(ov, status, text, info, mark, counts)
+            if info.get("box"):
+                marker.flash(marks, info["box"], "untradable" if info.get("untradable")
+                             else status)
         elif kind == "finished":
             overlay.scan_finished(ov, state["hover_counts"])
+            marker.scan_finished(marks)
             state["hover_counts"] = {}
             state["busy"] = True
             try:
@@ -564,14 +578,29 @@ def on_tick(state):
                 state["busy"] = False
 
 
+def preview_sounds(state):
+    """Play start, read, unread and finish one after another."""
+    volume = state["widgets"]["volume"].value()
+    for i, name in enumerate(("start", "read", "unread", "finish")):
+        QTimer.singleShot(i * 700, lambda name=name: sounds.play(name, volume))
+
+
 def apply_options(state):
     """Save the overlay/sound options and apply them right away."""
     w, settings = state["widgets"], state["settings"]
     settings["overlay_on"] = w["overlay_on"].isChecked()
     settings["overlay_always"] = w["overlay_always"].isChecked()
     settings["beeps"] = w["beeps"].isChecked()
+    settings["volume"] = w["volume"].value()
+    settings["marks_on"] = w["marks_on"].isChecked()
+    settings["marks_dots"] = w["marks_dots"].isChecked()
+    w["volume"].setEnabled(settings["beeps"])
+    w["marks_dots"].setEnabled(settings["marks_on"])
     state["live"]["beeps"] = settings["beeps"]
+    state["live"]["volume"] = settings["volume"]
     overlay.save_settings(settings)
+    if not settings["marks_on"]:
+        marker.hide(state["marker"])
     ov = state["overlay"]
     if settings["overlay_on"] and (settings["overlay_always"] or ov.get("scanning")):
         overlay.show(ov)
@@ -664,10 +693,15 @@ def build_window(state):
         "<p><b>Scanning</b></p><ol>"
         "<li>In the game, open the inventory on the tab to scan (Deco). Keep the inventory away "
         "from the right and bottom edges so tooltips aren't flipped.</li>"
-        "<li>Press <b>F8</b>. Short beep: scan started; the overlay appears over the game.</li>"
-        "<li>Rest the cursor on each item. The overlay shows its icon and name. High beep: read. "
-        "Mid beep: needs its name typed at the end. Low beep: not counted (the overlay says why)."
-        "</li>"
+        "<li>Press <b>F8</b>. Rising chime: scan started; the overlay appears over the game.</li>"
+        "<li>Rest the cursor on each item. The overlay shows its icon and name, and a ring "
+        "flashes on the slot. Soft pop / green: read. Low double tap / amber: needs its name "
+        "typed at the end. Orange: untradeable. No sound: not counted (the overlay says why). "
+        "A dot stays on each read slot (grey ring: same picture as a read one, no hover "
+        "needed).</li>"
+        "<li>If you sort or move items during a scan, the app notices, keeps the names read so "
+        "far and restarts the layout: scroll through the tab again. Nothing is marked removed "
+        "after such a scan.</li>"
         "<li>After scrolling or switching tabs, move the cursor off the slots once (e.g. onto the "
         "scrollbar) so the app sees the new rows.</li>"
         "<li>Items with the exact same picture as a hovered one need no hover of their own.</li>"
@@ -692,19 +726,39 @@ def build_window(state):
     names_bar.addWidget(w["names_status"], 1)
     names_bar.addWidget(update_names)
     help_layout.addLayout(names_bar)
-    options = QGroupBox("Overlay and sound")
-    options_layout = QHBoxLayout(options)
+    options = QGroupBox("Overlay, slot marks and sound")
+    options_layout = QGridLayout(options)
     settings = state["settings"]
     w["overlay_on"] = QCheckBox("Show the overlay during scans")
     w["overlay_always"] = QCheckBox("Keep the overlay visible all the time")
-    w["beeps"] = QCheckBox("Beeps")
+    w["marks_on"] = QCheckBox("Flash a ring on each slot read")
+    w["marks_dots"] = QCheckBox("Keep a dot on read slots")
+    w["beeps"] = QCheckBox("Sounds")
     w["overlay_on"].setChecked(settings.get("overlay_on", True))
     w["overlay_always"].setChecked(settings.get("overlay_always", False))
+    w["marks_on"].setChecked(settings.get("marks_on", True))
+    w["marks_dots"].setChecked(settings.get("marks_dots", True))
+    w["marks_dots"].setEnabled(w["marks_on"].isChecked())
     w["beeps"].setChecked(settings.get("beeps", True))
-    for box in (w["overlay_on"], w["overlay_always"], w["beeps"]):
-        options_layout.addWidget(box)
+    boxes = (w["overlay_on"], w["overlay_always"], w["marks_on"], w["marks_dots"], w["beeps"])
+    for i, box in enumerate(boxes):
+        options_layout.addWidget(box, i // 2, i % 2)
         box.toggled.connect(lambda _: apply_options(state))
-    options_layout.addStretch(1)
+    w["volume"] = QSlider(Qt.Horizontal)
+    w["volume"].setRange(0, 100)
+    w["volume"].setValue(int(settings.get("volume", 70)))
+    w["volume"].setEnabled(w["beeps"].isChecked())
+    w["volume"].setToolTip("Volume")
+    w["volume"].sliderReleased.connect(lambda: (apply_options(state),
+                                                sounds.play("read", w["volume"].value())))
+    preview = QPushButton("Play sounds")
+    preview.setToolTip("Plays the scan sounds in order: start, read, needs typing, finish")
+    preview.clicked.connect(lambda: preview_sounds(state))
+    volume_row = QHBoxLayout()
+    volume_row.addWidget(QLabel("Volume"))
+    volume_row.addWidget(w["volume"], 1)
+    volume_row.addWidget(preview)
+    options_layout.addLayout(volume_row, 2, 1)
     help_layout.addWidget(options)
     help_layout.addStretch(1)
     help_page.setObjectName("page")
@@ -759,7 +813,9 @@ def main():
              "loading": False, "busy": False, "hover_counts": {},
              "names": item_names.load_names(), "names_report": None, "settings": settings}
     state["live"]["beeps"] = settings.get("beeps", True)
+    state["live"]["volume"] = settings.get("volume", 70)
     state["overlay"] = overlay.build(settings)
+    state["marker"] = marker.build(settings)
     state["window"] = build_window(state)
     if "--smoke-test" not in sys.argv:
         start_names_refresh(state)

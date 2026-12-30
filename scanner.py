@@ -35,6 +35,10 @@ def new_session():
         "hovers": {},        # (tab, segment, absolute_row, column) -> {"key", "name", "band"}
         "pictures": {},      # key -> 32x32x3 slot picture
         "log": [],
+        "kept": {},          # tab -> {key: {"names", "untradable", "lines"}} from layouts
+                             # dropped because items were moved during the scan
+        "moved_tabs": set(), # tabs whose items were moved during the scan
+        "moved_note": None,  # set when a move was just noticed (tick turns it into an event)
     }
 
 
@@ -76,6 +80,12 @@ def take_view(session, rgb, cursor):
         found = [(i, offset) for i, offset in found if offset is not None]
         if len(found) == 1:
             place = found[0]
+    moved = False
+    if (place is None and current and current["tab"] == tab and current["origin"] == origin
+            and looks_rearranged(segments, view["keys"])):
+        restart_tab(session, tab)               # same items, new order: sorted / moved
+        segments = session["tabs"][tab]["segments"]
+        place, moved = (0, 0), True
     if place is None:
         segments.append({})
         place = (len(segments) - 1, 0)
@@ -84,8 +94,72 @@ def take_view(session, rgb, cursor):
         segments[segment][offset + i] = row
     session["current"] = {"tab": tab, "segment": segment, "offset": offset,
                           "view": view, "origin": origin}
+    if moved:
+        session["moved_note"] = MOVED_TEXT
+        return note(session, f"{tab} tab: {MOVED_TEXT}")
     return note(session, f"view: {tab} tab, rows {offset + 1}-{offset + ig.ROWS}"
                          + (f" (part {segment + 1})" if segment else ""))
+
+
+# ---------- Items moved during a scan ----------
+MOVED_TEXT = ("Items moved: layout restarted, names kept. Scroll through the tab again "
+              "so every slot is seen.")
+MOVED_SHARE = 0.6    # this share of the new view's items already seen this scan = moved
+
+
+def tab_keys(segments):
+    counts = {}
+    for rows in segments:
+        for row in rows.values():
+            for key in row:
+                if key:
+                    counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+def fits_somewhere(rows, view_keys):
+    """Could the view be a scroll of these rows at all (even ambiguously)?"""
+    if not rows:
+        return False
+    for offset in range(min(rows) - ig.ROWS + 1, max(rows) + 1):
+        overlap = [(rows[offset + i], row) for i, row in enumerate(view_keys) if offset + i in rows]
+        if overlap and any(any(r) for r, _ in overlap) and all(r == v for r, v in overlap):
+            return True
+    return False
+
+
+def looks_rearranged(segments, view_keys):
+    """A view that doesn't line up as a scroll, but whose items were mostly seen
+    already this scan: the items were sorted or moved (some may be gone, sold)."""
+    new = [key for row in view_keys for key in row if key]
+    if not new or any(fits_somewhere(rows, view_keys) for rows in segments):
+        return False
+    seen, counts = tab_keys(segments), {}
+    for key in new:
+        counts[key] = counts.get(key, 0) + 1
+    known = sum(min(n, seen.get(key, 0)) for key, n in counts.items())
+    return known / len(new) >= MOVED_SHARE
+
+
+def restart_tab(session, tab):
+    """Drop the tab's slot layout but keep what was read: names by picture, the
+    unread title lines, and how many copies of each picture showed Untradable."""
+    kept = session["kept"].setdefault(tab, {})
+    untradable = {}                     # copies seen as Untradable in this layout
+    for place in [p for p in session["hovers"] if p[0] == tab]:
+        hover = session["hovers"].pop(place)
+        k = kept.setdefault(hover["key"], {"names": set(), "untradable": 0, "lines": None})
+        if hover["name"]:
+            k["names"].add(hover["name"])
+        elif k["lines"] is None:
+            k["lines"] = hover["lines"]
+        if hover.get("untradable"):
+            untradable[hover["key"]] = untradable.get(hover["key"], 0) + 1
+    for key, n in untradable.items():   # the same copy may be hovered again after a move
+        kept[key]["untradable"] = max(kept[key]["untradable"], n)
+    session["tabs"][tab] = {"segments": [{}]}
+    session["moved_tabs"].add(tab)
+    session["current"] = None
 
 
 def take_hover(session, rgb_a, cursor_a, rgb_b, cursor_b, model, names=None):
@@ -122,20 +196,35 @@ def take_hover(session, rgb_a, cursor_a, rgb_b, cursor_b, model, names=None):
         note(session, f"slot read differently: {before['name']!r} then {name!r}")
     if before and before["name"] and name is None:
         session["last"] = {"name": before["name"], "key": key, "tab": current["tab"],
-                           "untradable": before.get("untradable") or untradable}
+                           "untradable": before.get("untradable") or untradable,
+                           "slot": (row, column)}
         return "read", note(session, f"hover {place[2] + 1}:{column + 1}: already read "
                                      f"as {before['name']}")
     session["hovers"][place] = {"key": key, "name": name, "lines": lines,
                                 "untradable": untradable}
     session["last"] = {"name": name, "key": key, "tab": current["tab"],
                        "untradable": untradable or ig.slot_badge(
-                           current["view"]["pictures"][key]) == "A"}
+                           current["view"]["pictures"][key]) == "A",
+                       "slot": (row, column)}
     flag = " [Untradable]" if untradable else ""
     if name is None:
         return "unread", note(session, f"hover {place[2] + 1}:{column + 1}: "
                                        f"name not readable yet{flag}")
     extra = " (matched to the item list)" if how == "list" else ""
     return "read", note(session, f"hover {place[2] + 1}:{column + 1}: {name}{flag}{extra}")
+
+
+def named_keys(session):
+    """{picture key: set of names} read this scan, including layouts dropped by a move."""
+    names = {}
+    for hover in session["hovers"].values():
+        if hover["name"]:
+            names.setdefault(hover["key"], set()).add(hover["name"])
+    for kept in session.get("kept", {}).values():
+        for key, k in kept.items():
+            if k["names"]:
+                names.setdefault(key, set()).update(k["names"])
+    return names
 
 
 def finish(session, known_icons, model=None, names=None):
@@ -147,13 +236,16 @@ def finish(session, known_icons, model=None, names=None):
     is "unknown". Unreadable hovers are grouped by picture for typing; with the
     item-name list, each gets the listed names that fit its picture
     ("suggestions", fewest unlearned letters first)."""
-    hovered_names = {}
-    for hover in session["hovers"].values():
-        if hover["name"]:
-            hovered_names.setdefault(hover["key"], set()).add(hover["name"])
+    hovered_names = named_keys(session)
     unread, unread_tab = {}, {}
     tabs = {}
     for tab, info in session["tabs"].items():
+        kept = session.get("kept", {}).get(tab, {})
+        # Copies shown as Untradable before a move, not counted again by a fresh hover.
+        untradable_left = {key: k["untradable"] for key, k in kept.items()}
+        for place, hover in session["hovers"].items():
+            if place[0] == tab and hover.get("untradable") and hover["key"] in untradable_left:
+                untradable_left[hover["key"]] -= 1
         slots = []
         for segment, rows in enumerate(info["segments"]):
             for row in sorted(rows):
@@ -167,19 +259,23 @@ def finish(session, known_icons, model=None, names=None):
                         name, how = next(iter(hovered_names[key])), "same picture"
                     elif len(known_icons.get(key, ())) == 1:
                         name, how = next(iter(known_icons[key])), "known picture"
-                    elif hover:
+                    elif hover or (key in kept and kept[key]["lines"] is not None):
                         name, how = None, "unreadable"
-                        unread.setdefault(key, hover["lines"])
+                        unread.setdefault(key, hover["lines"] if hover else kept[key]["lines"])
                         unread_tab.setdefault(key, tab)
                     else:
                         name, how = None, "unknown"
                     picture = session["pictures"].get(key)
                     badge = None if picture is None else ig.slot_badge(picture)
                     untradable = bool(hover and hover.get("untradable")) or badge == "A"
+                    if not hover and untradable_left.get(key, 0) > 0:
+                        untradable_left[key] -= 1
+                        untradable = True
                     slots.append({"tab": tab, "segment": segment, "row": row,
                                   "column": column, "key": key, "name": name, "how": how,
                                   "badge": badge, "untradable": untradable})
-        tabs[tab] = {"slots": slots, "parts": len(info["segments"])}
+        tabs[tab] = {"slots": slots, "parts": len(info["segments"]),
+                     "moved": tab in session.get("moved_tabs", ())}
     suggestions = {}
     if model is not None and names is not None:
         for key, band in unread.items():
@@ -187,6 +283,43 @@ def finish(session, known_icons, model=None, names=None):
     return {"tabs": tabs, "unread": unread, "unread_tab": unread_tab,
             "suggestions": suggestions, "pictures": session["pictures"],
             "log": list(session["log"])}
+
+
+def view_marks(session):
+    """Marks for the slots in view: ((row, column, kind), ...). kind: "read",
+    "unread", "untradable" (hovered this scan) or "known" (not hovered, but a slot
+    with the same picture was read, so it needs no hover)."""
+    current = session["current"]
+    if current is None:
+        return ()
+    named = named_keys(session)
+    marks = []
+    for row, keys in enumerate(current["view"]["keys"]):
+        for column, key in enumerate(keys):
+            if key is None:
+                continue
+            hover = session["hovers"].get((current["tab"], current["segment"],
+                                           current["offset"] + row, column))
+            if hover:
+                badge = ig.slot_badge(current["view"]["pictures"][key])
+                kind = ("untradable" if hover.get("untradable") or badge == "A" else
+                        "read" if hover["name"] or key in named else "unread")
+            elif key in named:
+                kind = "known"
+            else:
+                continue
+            marks.append((row, column, kind))
+    return tuple(marks)
+
+
+def screen_marks(session, window):
+    """What the slot-mark window draws: {"origin": grid's top-left on screen,
+    "marks": view_marks}, or None when there's no view of the slots."""
+    current = session["current"] if session else None
+    if current is None or window is None:
+        return None
+    x, y = current["origin"]
+    return {"origin": (window["left"] + x, window["top"] + y), "marks": view_marks(session)}
 
 
 def apply_typed_names(summary, typed):
@@ -240,10 +373,27 @@ def new_live(key_number=8):
 def tick(live, user32, screen, model, names=None):
     """One poll (call about 20 times a second). Returns a list of events:
     ("started", text, game window), ("status", text), ("hover", status, text, info),
-    ("finished", session) and ("error", text). info (read/unread hovers): name, key,
-    picture, tab, untradable. Beeps as it goes (unless live["beeps"] is False)."""
+    ("moved", text), ("marks", screen_marks or None), ("finished", session) and
+    ("error", text). info (read/unread hovers): name, key, picture, tab, untradable,
+    box (the slot on screen: left, top, right, bottom). ("marks", ...) comes only when
+    the slot marks change; None = hide them (no scan, or the game isn't in front).
+    Plays sounds as it goes (unless live["beeps"] is False)."""
+    live["in_front"] = False
+    events = step(live, user32, screen, model, names, time.monotonic())
+    marks = (screen_marks(live["session"], live["window"])
+             if live["scanning"] and live["in_front"] else None)
+    if marks is None and live["scanning"] and live.get("marks_sent") is not None \
+            and live["in_front"] is None:
+        marks = live["marks_sent"]           # cursor just outside the game: keep them
+    if marks != live.get("marks_sent"):
+        live["marks_sent"] = marks
+        events.append(("marks", marks))
+    return events
+
+
+def step(live, user32, screen, model, names, now):
     import hover_recorder as hr
-    events, now = [], time.monotonic()
+    events = []
     if hr.key_pressed(user32, live["key"]):
         if live["scanning"]:
             return events + stop(live)
@@ -254,11 +404,11 @@ def tick(live, user32, screen, model, names=None):
         if rgb.max() - rgb.min() < 8:
             return [("error", "The game picture came out blank.")]
         if ig.find_grid(rgb) is None:
-            chirp(live, 400, 150)
+            play(live, "error")
             return [("error", "No inventory window found. Open the inventory, then press F8.")]
         live.update(scanning=True, window=window, session=new_session(), misses=0,
                     hover=hr.new_hover_state(), first=None, last_view=0.0, started=now)
-        chirp(live, 900)
+        play(live, "start")
         events.append(("started", "Scan started. Move the cursor off the slots, then hover items.",
                        window))
     if not live["scanning"]:
@@ -274,14 +424,20 @@ def tick(live, user32, screen, model, names=None):
     cursor = x - window["left"], y - window["top"]
     if not (0 <= cursor[0] < window["width"] and 0 <= cursor[1] < window["height"]):
         live["hover"], live["first"] = hr.new_hover_state(), None
+        live["in_front"] = None           # game in front, cursor elsewhere
         return events
+    live["in_front"] = True
     session = live["session"]
     origin = session["current"]["origin"] if session["current"] else None
     off_slots = origin is None or ig.cursor_off_slots(origin, cursor)
     if off_slots and now - live["last_view"] >= VIEW_EVERY_SECONDS:
         live["last_view"] = now
         message = take_view(session, np.asarray(hr.grab(screen, window)), cursor)
-        if message:
+        if session.get("moved_note"):
+            events.append(("moved", session["moved_note"]))
+            session["moved_note"] = None
+            play(live, "moved")
+        elif message:
             events.append(("status", message))
     if off_slots:
         live["hover"], live["first"] = hr.new_hover_state(), None
@@ -308,33 +464,31 @@ def tick(live, user32, screen, model, names=None):
             save_miss(live, rgb_a, cursor_a, rgb, cursor, text)
         except OSError:
             pass                                  # diagnostics must never stop a scan
-    if status == "read":
-        chirp(live, 1300)
-    elif status == "unread":
-        chirp(live, 1000, 90)
-    elif text != "not on a slot":
-        chirp(live, 450, 120)
+    if status in ("read", "unread"):
+        play(live, status)                        # refused hovers stay silent
     info = {}
     if status in ("read", "unread") and session.get("last"):
         info = dict(session["last"])
         info["picture"] = session["pictures"].get(info["key"])
+        slot = info.get("slot")
+        if slot and session["current"]:
+            left, top, right, bottom = ig.slot_box(session["current"]["origin"], *slot)
+            info["box"] = (window["left"] + left, window["top"] + top,
+                           window["left"] + right, window["top"] + bottom)
     events.append(("hover", status, text, info))
     return events
 
 
-def chirp(live, frequency, milliseconds=None):
-    """Beep, unless beeps are turned off (live["beeps"] = False)."""
+def play(live, name):
+    """Play a scan sound, unless sounds are turned off (live["beeps"] = False)."""
     if not live.get("beeps", True):
         return
-    import hover_recorder as hr
-    if milliseconds is None:
-        hr.beep(frequency)
-    else:
-        hr.beep(frequency, milliseconds)
+    import sounds
+    sounds.play(name, live.get("volume", 70))
 
 
 def stop(live):
     live["scanning"] = False
-    chirp(live, 600)
+    play(live, "finish")
     session, live["session"] = live["session"], None
     return [("finished", session)]
