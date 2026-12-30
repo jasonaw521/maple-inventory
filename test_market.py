@@ -80,6 +80,15 @@ def main():
     check("flip without price paid", portfolio.profit({**flip, "price_paid": None}, prices),
           (None, ""))
     check("no market price", portfolio.profit({**flip, "name": "Unknown"}, prices), (None, ""))
+    santa = {"typical": 165_000, "cheapest": 280_000, "sales_30d": 3916, "listings": 25}
+    check("value: liquid with listings = now price (Santa Girl Overall)",
+          portfolio.value_basis(santa), (278_000, "now"))
+    check("value: few sales = 30-day typical",
+          portfolio.value_basis({**santa, "sales_30d": 4}), (165_000, "typical"))
+    check("value: no listings = 30-day typical",
+          portfolio.value_basis({**santa, "cheapest": None}), (165_000, "typical"))
+    check("value: market below usual follows the ask down",
+          portfolio.value_basis({**santa, "cheapest": 120_000}), (119_000, "now"))
 
     print("Value at risk:")
     today = datetime(2026, 12, 30)

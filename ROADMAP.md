@@ -108,6 +108,13 @@ $0 for everything above except the optional code signing (~$10/month or more).
   logged; Cozy's 30-day history can fill it at once when the key comes. "Sell spare" is gone,
   and so is the "N copies" risk flag: holding several copies is normal when swing trading.
 
+- **Value = "now" price for liquid items (Dec 30, late; the user's choice).** A 30-day typical
+  lags fast moves (Santa Girl Overall: 165k typical, 280k cheapest ask, +73% in a week). Value,
+  Profit and the totals now use the List at price (just under the cheapest ask) when the item
+  sells easily (30+ sales in 30 days) and has listings; otherwise the 30-day typical. The
+  Value tooltip says which. On the real data: 26.6m -> 30.0m over 43 owned items. Box
+  expected value still uses typical prices.
+
 ## Plan v2 (decided Dec 30, evening)
 Re-scoped after Snail Street (snailstreet.finance) launched: it beats this app on forecasts
 and crowd-sourced data, but its screen reader is weaker (the user's judgment). This app leans

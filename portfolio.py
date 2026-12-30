@@ -52,10 +52,31 @@ def cost(item):
     return item.get("price_paid")
 
 
+def undercut(price):
+    """A list price just under `price`, rounded down to a tidy number."""
+    if not price:
+        return None
+    step = 10_000 if price >= 1_000_000 else 1_000 if price >= 100_000 else 100
+    tidy = (price * 0.995) // step * step
+    return tidy if tidy < price else price - step
+
+
+def value_basis(price):
+    """(mesos, basis) for one copy. basis "now": the item sells easily (see liquid)
+    and has listings, so it's worth what it would list for today (just under the
+    cheapest ask, the same as List at). Otherwise "typical": the 30-day typical.
+    Jason, Dec 30: a 30-day typical lags fast moves (Santa Girl Overall: typical 165k,
+    cheapest ask 280k, +73% in a week). (None, "") without a price."""
+    if not price or price.get("typical") is None:
+        return None, ""
+    if price.get("cheapest") and liquid(price):
+        return undercut(price["cheapest"]), "now"
+    return price["typical"], "typical"
+
+
 def value(item, prices):
-    """Typical market price now (mesos) from the price data, or None."""
-    price = prices.get(item["name"])
-    return price.get("typical") if price else None
+    """Market value of one copy now (mesos), or None: see value_basis."""
+    return value_basis(prices.get(item["name"]))[0]
 
 
 def profit(item, prices):

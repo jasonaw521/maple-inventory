@@ -298,7 +298,11 @@ def price_item(price, amount):
     """Value cell: number, tooltip with range and liquidity, link kept for double-click."""
     item = number_item(amount)
     if price:
-        lines = [f"Typical {portfolio.short_mesos(price.get('typical'))} "
+        _, basis = portfolio.value_basis(price)
+        lines = [("Value now: what it would list for today (just under the cheapest ask); "
+                  "it sells easily." if basis == "now" else
+                  "Value: 30-day typical (few sales or no listings, so the asks aren't used)."),
+                 f"Typical {portfolio.short_mesos(price.get('typical'))} "
                  f"(from {price.get('source')}, {price.get('at', '?')[:16]})"]
         if price.get("sales_30d") is not None:
             lines.append(f"{price['sales_30d']:,} sales in 30 days, {price.get('listings') or 0} "

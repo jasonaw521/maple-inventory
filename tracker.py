@@ -223,12 +223,9 @@ def recent_series(con, days=30, now=None):
 
 # ---------- Selling ----------
 def undercut(price):
-    """A list price just under `price`, rounded down to a tidy number."""
-    if not price:
-        return None
-    step = 10_000 if price >= 1_000_000 else 1_000 if price >= 100_000 else 100
-    tidy = (price * 0.995) // step * step
-    return tidy if tidy < price else price - step
+    """A list price just under `price` (the rule lives in portfolio, shared with Value)."""
+    import portfolio
+    return portfolio.undercut(price)
 
 
 def supply_hours(price):
