@@ -83,6 +83,23 @@ scraping / ask permission" note for **API use**.
 - **Longer trends** (peaks across weeks, box lifecycle) need either meso.watch's written
   permission to keep a daily snapshot of owned items, or a source whose terms allow storing.
 
+### Jason's decision on keeping a log (Dec 30)
+Jason reads the "cache 1–4 hours" line as best practice: cache results and don't call the API
+again within 1–4 hours. He doesn't read it as a limit on keeping what was looked up. So the app
+keeps a **running log of its own lookups**, within these limits:
+- **Only on-demand lookups of items Jason owns** (or opens by hand). No crawling, no lists of
+  items he doesn't hold, nothing that rebuilds their database.
+- **At most one API call per item per 4 hours.** At most one stored snapshot per item per day.
+  Calls are spaced well under 60 a minute.
+- **The log stays on his PC.** It is never shared, exported or pooled with friends, because
+  republishing or redistributing is banned. Friend pooling uses only players' own numbers (F9
+  reads, trades).
+- Every price shown links to `https://meso.watch/item/:slug`. A "Prices from MesoWatch" credit
+  sits wherever its numbers appear.
+- Log rows are tagged `source = meso.watch`. One button deletes all of them, in case
+  MesoWatch's terms change or they ask.
+- Nothing else in their terms changes: no site scraping, no live listings, no `/data/*`.
+
 ## Other price sources (no bots, Dec 30)
 Price sites mostly run bot scanners or collect scans from players. We won't copy that. These
 sources stay within the rules:
