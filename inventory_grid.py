@@ -220,6 +220,34 @@ def scroll_thumb(rgb, origin, cursor=None):
 
 
 # ---------- Linking views across scrolling ----------
+def link_fits(known_rows, view_keys):
+    """Every offset where the view fits the known rows with at least one shared
+    non-empty row and no clash: [(evidence rows, offset)], best first."""
+    if not known_rows:
+        return []
+    low, high = min(known_rows), max(known_rows)
+    fits = []
+    for offset in range(low - ROWS + 1, high + 1):
+        evidence, clash = 0, False
+        for i, row in enumerate(view_keys):
+            seen = known_rows.get(offset + i)
+            if seen is None:
+                continue
+            if seen != row:
+                clash = True
+                break
+            if any(row):
+                evidence += 1
+        if not clash and evidence:
+            fits.append((evidence, offset))
+    return sorted(fits, reverse=True)
+
+
+def fits_at(known_rows, view_keys, offset):
+    """No known row under the view (placed at offset) disagrees with it."""
+    return all(known_rows.get(offset + i, row) == row for i, row in enumerate(view_keys))
+
+
 def link_view(known_rows, view_keys):
     """Where does this view sit among rows already seen?
 

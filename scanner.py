@@ -70,17 +70,9 @@ def take_view(session, rgb, cursor):
         current["view"] = view                 # same slots; keep the freshest pixels
         return None
     session["pictures"].update(view["pictures"])
-    segments = session["tabs"].setdefault(tab, {"segments": []})["segments"]
-    place = None
-    if current and current["tab"] == tab:      # most likely: scrolled within the same stretch
-        offset = ig.link_view(segments[current["segment"]], view["keys"])
-        if offset is not None:
-            place = (current["segment"], offset)
-    if place is None:
-        found = [(i, ig.link_view(rows, view["keys"])) for i, rows in enumerate(segments)]
-        found = [(i, offset) for i, offset in found if offset is not None]
-        if len(found) == 1:
-            place = found[0]
+    info = session["tabs"].setdefault(tab, {"segments": [], "thumbs": []})
+    segments = info["segments"]
+    place = place_view(session, tab, view, current)
     moved = False
     # Items moved = the view changed while the scrollbar thumb stayed put. A page
     # scroll moves the thumb (and may show duplicates of items already seen), so it
@@ -99,6 +91,8 @@ def take_view(session, rgb, cursor):
     segment, offset = place
     for i, row in enumerate(view["keys"]):
         segments[segment][offset + i] = row
+    if view["thumb"] is not None:
+        session["tabs"][tab].setdefault("thumbs", []).append((view["thumb"], segment, offset))
     session["current"] = {"tab": tab, "segment": segment, "offset": offset,
                           "view": view, "origin": origin}
     if moved:
@@ -106,6 +100,120 @@ def take_view(session, rgb, cursor):
         return note(session, f"{tab} tab: {MOVED_TEXT}")
     return note(session, f"view: {tab} tab, rows {offset + 1}-{offset + ig.ROWS}"
                          + (f" (part {segment + 1})" if segment else ""))
+
+
+# ---------- Placing a view among the rows seen ----------
+# The scrollbar thumb is 25 px long and travels THUMB_TRAVEL px from the top of the
+# list (offset 0) to the bottom (offset = rows - 6), so its top moves THUMB_TRAVEL /
+# (rows - 6) px per row (25 px in a 12-row tab). The number of rows isn't shown, so
+# the rate is learned from views that link by their pictures.
+THUMB_TRAVEL = 151
+
+
+def thumb_rate(info):
+    """Thumb pixels per row, from views of one part at different offsets, or None."""
+    rates = []
+    by_segment = {}
+    for thumb, segment, offset in info.get("thumbs", []):
+        by_segment.setdefault(segment, {})[offset] = thumb
+    for seen in by_segment.values():
+        offsets = sorted(seen)
+        if len(offsets) >= 2:
+            low, high = offsets[0], offsets[-1]
+            rates.append((seen[high] - seen[low]) / (high - low))
+    rates = [r for r in rates if r > 0]
+    if not rates:
+        return None
+    best = max(rates)               # widest spread is the most precise; snap to a row count
+    rows = max(1, round(THUMB_TRAVEL / best))
+    return THUMB_TRAVEL / rows
+
+
+def predicted_offset(info, segment, thumb):
+    """Where the thumb says the view sits in this part, or None."""
+    if thumb is None:
+        return None
+    seen = [(t, o) for t, s, o in info.get("thumbs", []) if s == segment]
+    for t, o in reversed(seen):
+        if abs(t - thumb) <= 1:
+            return o                # this exact scroll position was seen before
+    rate = thumb_rate(info)
+    if rate is None or not seen:
+        return None
+    t, o = seen[-1]
+    return o + round((thumb - t) / rate)
+
+
+def choose_offset(fits, predicted):
+    """Best fit; the thumb's prediction breaks ties. None if still unclear."""
+    if not fits:
+        return None
+    if predicted is not None and any(o == predicted for _, o in fits):
+        return predicted
+    if len(fits) > 1 and fits[1][0] == fits[0][0]:
+        return None
+    return fits[0][1]
+
+
+def merge_segment(session, tab, keep, other, shift):
+    """Fold part `other` into part `keep` (row r becomes r + shift) and renumber
+    the parts after it, in rows, hovers, thumbs and the current view."""
+    info = session["tabs"][tab]
+    segments = info["segments"]
+    for r, row in segments[other].items():
+        segments[keep][r + shift] = row
+    del segments[other]
+
+    def renumber(segment, row):
+        if segment == other:
+            return keep - (keep > other), row + shift
+        return segment - (segment > other), row
+
+    hovers = {}
+    for (t, segment, row, column), hover in session["hovers"].items():
+        if t == tab:
+            segment, row = renumber(segment, row)
+        hovers[(t, segment, row, column)] = hover
+    session["hovers"] = hovers
+    info["thumbs"] = [(th, *renumber(segment, offset)) for th, segment, offset in
+                      info.get("thumbs", [])]
+    current = session["current"]
+    if current and current["tab"] == tab:
+        current["segment"], current["offset"] = renumber(current["segment"], current["offset"])
+    note(session, f"{tab} tab: parts {keep + 1} and {other + 1} joined")
+    return keep - (keep > other)
+
+
+def place_view(session, tab, view, current):
+    """(part, offset) for a new view, or None if it can't be placed. Joins parts
+    that the view shows to be one stretch of rows."""
+    info = session["tabs"][tab]
+    segments = info["segments"]
+    keys, thumb = view["keys"], view["thumb"]
+    found = []
+    for i, rows in enumerate(segments):
+        offset = choose_offset(ig.link_fits(rows, keys), predicted_offset(info, i, thumb))
+        if offset is not None:
+            found.append((i, offset))
+    if found:
+        # Any other part the view overlaps is the same stretch of rows, so it is joined
+        # into the first one (if the rows agree; part 1 keeps its row numbers) and
+        # never counted twice.
+        keep, keep_offset = found[0]
+        rows = segments[keep]
+        agree = [(other, keep_offset - other_offset) for other, other_offset in found[1:]
+                 if all(rows.get(r + keep_offset - other_offset, row) == row
+                        for r, row in segments[other].items())]
+        for other, shift in sorted(agree, key=lambda f: -f[0]):
+            keep = merge_segment(session, tab, keep, other, shift)
+        return keep, keep_offset
+    # No picture overlap (a page jump): trust the thumb if it knows the rate.
+    if current and current["tab"] == tab and current["segment"] < len(segments):
+        segment = current["segment"]
+        predicted = predicted_offset(info, segment, thumb)
+        if predicted is not None and ig.fits_at(segments[segment], keys, predicted):
+            return segment, predicted
+    return None
 
 
 # ---------- Items moved during a scan ----------
@@ -164,7 +272,7 @@ def restart_tab(session, tab):
             untradable[hover["key"]] = untradable.get(hover["key"], 0) + 1
     for key, n in untradable.items():   # the same copy may be hovered again after a move
         kept[key]["untradable"] = max(kept[key]["untradable"], n)
-    session["tabs"][tab] = {"segments": [{}]}
+    session["tabs"][tab] = {"segments": [{}], "thumbs": []}
     session["moved_tabs"].add(tab)
     session["current"] = None
 

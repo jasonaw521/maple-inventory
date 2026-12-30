@@ -491,6 +491,81 @@ def untradeable_test(model):
     return problems
 
 
+def long_tab_test():
+    import random
+    """Jason, Dec 30: in a tab longer than one page, scrolling read items several
+    times. Views that overlapped two parts started a third; now parts are joined
+    and the scrollbar thumb places views. A 14-row Deco tab full of duplicates is
+    scrolled in different ways; every pattern must count each slot once."""
+    problems = 0
+
+    def check(label, got, want):
+        nonlocal problems
+        ok = got == want
+        problems += not ok
+        print(f"    {label}: {got} {'ok' if ok else 'WRONG (expected ' + str(want) + ')'}")
+
+    grid = load(HERE / "recordings" / "20261229_042713" / "grid.png")
+    origin = ig.find_grid(grid)
+    x, y = origin
+    pictures = [ig.slot_picture(grid, origin, r, c).copy() for r in range(6) for c in range(5)]
+    empty = ig.slot_picture(load(HERE / "recordings" / "20261229_044801" / "grid.png"),
+                            ig.find_grid(load(HERE / "recordings" / "20261229_044801" /
+                                              "grid.png")), 5, 4).copy()
+    rng = random.Random(11)
+    total_rows = 14
+    tab = [[rng.choice(pictures[:12]) for _ in range(5)] for _ in range(total_rows - 1)]
+    tab.append([rng.choice(pictures[:12]), rng.choice(pictures[:12]), empty, empty, empty])
+    occupied = 5 * (total_rows - 1) + 2
+    last = total_rows - ig.ROWS
+    strip_x = slice(x + 178, x + 196)
+    thumb_pixels = grid[y + 12:y + 37, strip_x].copy()
+    track_row = grid[y + 100, strip_x].copy()
+
+    def frame_at(offset, cursor_on_thumb=False):
+        frame = paint_view(grid, origin, tab[offset:offset + ig.ROWS])
+        frame[y + 12:y + 188, strip_x] = track_row
+        top = 12 + int(offset * scanner.THUMB_TRAVEL / last)
+        frame[y + top:y + top + 25, strip_x] = thumb_pixels
+        return frame
+
+    def run(label, offsets):
+        session = scanner.new_session()
+        for offset in offsets:
+            scanner.take_view(session, frame_at(offset), FAR)
+        summary = scanner.finish(session, {})
+        info = summary["tabs"]["Deco"]
+        seen = {r for o in offsets for r in range(o, o + ig.ROWS)}
+        want = sum(1 for r in seen for p in tab[r] if p is not empty)
+        check(f"{label}: slots counted, parts", (len(info["slots"]), info["parts"]),
+              (want, 1))
+        return session
+
+    check("thumb read at the bottom", ig.scroll_thumb(frame_at(last), origin),
+          12 + scanner.THUMB_TRAVEL)
+    run("one row at a time down", list(range(last + 1)))
+    run("down then back up", list(range(last + 1)) + list(range(last, -1, -1)))
+    run("page jump, then one row up (joins the parts)", [0, 6, 5, 4, 3])
+    run("page jumps down and up again", [0, 6, 8, 2, 0, 6, 8])
+    run("one row, then a page jump (thumb places it)", [0, 1, 7, 8])
+    run("rows here and there", [0, 3, 8, 7, 2, 1, 4, 8, 0])
+
+    # A hover read in part 2 follows its slot when the parts are joined.
+    session = scanner.new_session()
+    scanner.take_view(session, frame_at(0), FAR)
+    scanner.take_view(session, frame_at(6), FAR)
+    key = session["current"]["view"]["keys"][0][0]
+    session["hovers"][("Deco", 1, 0, 0)] = {"key": key, "name": "Test", "lines": None,
+                                           "untradable": False}
+    check("before joining: two parts", len(session["tabs"]["Deco"]["segments"]), 2)
+    scanner.take_view(session, frame_at(5), FAR)
+    check("after one row up: one part", len(session["tabs"]["Deco"]["segments"]), 1)
+    check("hover moved with its slot", ("Deco", 0, 6, 0) in session["hovers"], True)
+    check("current view renumbered", (session["current"]["segment"],
+                                      session["current"]["offset"]), (0, 5))
+    return problems
+
+
 def main():
     model = tr.load_glyphs()
     wrong = 0
@@ -499,6 +574,8 @@ def main():
         wrong += replay(labels.parent, model)
     print("Scrolling:")
     problems = scrolling_test()
+    print("Long tab (several pages):")
+    problems += long_tab_test()
     print("Items moved during a scan:")
     problems += moved_test(model)
     print("Database:")

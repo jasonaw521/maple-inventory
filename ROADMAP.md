@@ -67,6 +67,12 @@ $0 for everything above except the optional code signing (~$10/month or more).
   scrollbar thumb (x = 186 px right of the slots, track (231, 231, 231) from 12 to 187 px down):
   a view counts as "items moved" only if the thumb did not move. Thumb hidden by the cursor =
   never a move. Test: "page scroll" checks in test_scan.py.
+- Scroll fix 2 (Jason: "it read items multiple times per scroll"): after a page jump made a
+  second part, any view overlapping both parts matched twice and started a third part, so rows
+  were counted again (old scanner: 75 slots counted for 60, 97 for 67). Now a view that
+  overlaps several parts joins them (hovers follow their slots), the thumb breaks ties, a
+  scroll position seen before goes back to the same rows, and once the thumb's pixels per row
+  are learned a page jump is placed directly. Test: "Long tab" in test_scan.py.
 - UI refresh (Jason: "clumsy to read after a scan, not sleek"):
   - Approve dialog: a header line, cards (new items with rough market value, untradeable,
     marked removed, names still needed), one table of every item in the scan with icon,
