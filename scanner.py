@@ -195,9 +195,21 @@ def place_view(session, tab, view, current):
     info = session["tabs"][tab]
     segments = info["segments"]
     keys, thumb = view["keys"], view["thumb"]
+    # The thumb always shows which way the list scrolled, even before the rate per row
+    # is known: after scrolling down, the view can't sit above the last one (Jason,
+    # Dec 30: a page jump with a repeated row was placed 5 rows up, not 6 down).
+    before = current["view"].get("thumb") if current and current["tab"] == tab else None
+    step = 0 if thumb is None or before is None or abs(thumb - before) <= 1 else thumb - before
+
+    def right_way(segment, offset):
+        if not step or segment != current["segment"]:
+            return True
+        return offset > current["offset"] if step > 0 else offset < current["offset"]
+
     found = []
     for i, rows in enumerate(segments):
-        offset = choose_offset(ig.link_fits(rows, keys), predicted_offset(info, i, thumb))
+        fits = [f for f in ig.link_fits(rows, keys) if right_way(i, f[1])]
+        offset = choose_offset(fits, predicted_offset(info, i, thumb))
         if offset is not None:
             found.append((i, offset))
     if found:
@@ -224,6 +236,8 @@ def place_view(session, tab, view, current):
 # ---------- Items moved during a scan ----------
 MOVED_TEXT = ("Items moved: layout restarted, names kept. Scroll through the tab again "
               "so every slot is seen.")
+SCROLLED_TEXT = ("Scrolled: move the cursor off the items once (e.g. onto the scrollbar) "
+                 "so the new rows are read, then hover.")
 MOVED_SHARE = 0.6    # this share of the new view's items already seen this scan = moved
 
 
@@ -586,9 +600,24 @@ def step(live, user32, screen, model, names, now):
     session = live["session"]
     origin = session["current"]["origin"] if session["current"] else None
     off_slots = origin is None or ig.cursor_off_slots(origin, cursor)
+    if not off_slots and now - live["last_view"] >= VIEW_EVERY_SECONDS:
+        # Scrolled with the wheel while on the slots: the slots can't be re-read under
+        # the cursor, so say so at once instead of refusing every hover silently.
+        live["last_view"] = now
+        thumb = ig.scroll_thumb(np.asarray(hr.grab(screen, window)), origin, cursor)
+        before = session["current"]["view"].get("thumb")
+        if thumb is not None and before is not None and abs(thumb - before) > 1:
+            if not live.get("scroll_warned"):
+                live["scroll_warned"] = True
+                play(live, "error")
+                events.append(("scrolled", SCROLLED_TEXT))
+        elif thumb is not None and before is not None:
+            live["scroll_warned"] = False
     if off_slots and now - live["last_view"] >= VIEW_EVERY_SECONDS:
         live["last_view"] = now
         message = take_view(session, np.asarray(hr.grab(screen, window)), cursor)
+        if message:
+            live["scroll_warned"] = False         # new rows read: warn again on the next scroll
         if session.get("moved_note"):
             events.append(("moved", session["moved_note"]))
             session["moved_note"] = None
@@ -622,6 +651,10 @@ def step(live, user32, screen, model, names, now):
             pass                                  # diagnostics must never stop a scan
     if status in ("read", "unread"):
         play(live, status)                        # refused hovers stay silent
+    elif text.startswith("view out of date") and not live.get("scroll_warned"):
+        live["scroll_warned"] = True              # (thumb hidden or unchanged: say it here)
+        play(live, "error")
+        events.append(("scrolled", SCROLLED_TEXT))
     info = {}
     if status in ("read", "unread") and session.get("last"):
         info = dict(session["last"])

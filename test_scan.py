@@ -602,6 +602,25 @@ def long_tab_test():
               ([], True))
         con.close()
 
+    # Jason, Dec 30 evening: a page jump whose page repeats a row of page 1 was placed
+    # 5 rows UP (on top of page 1), though the thumb moved down. Never against the thumb.
+    jump = [pictures[r * 5:(r + 1) * 5] for r in range(6)] + \
+           [pictures[r * 5 + 2:r * 5 + 7] for r in range(5)] + [pictures[0:5]]
+
+    def jump_frame(offset):
+        frame = paint_view(grid, origin, jump[offset:offset + ig.ROWS])
+        frame[y + 12:y + 188, strip_x] = track_row
+        top = 12 + int(offset * scanner.THUMB_TRAVEL / 6)
+        frame[y + top:y + top + 25, strip_x] = thumb_pixels
+        return frame
+
+    session = scanner.new_session(hovered_only=True)
+    scanner.take_view(session, jump_frame(0), FAR)
+    scanner.take_view(session, jump_frame(6), FAR)
+    current = session["current"]
+    check("page jump with a repeated row: not placed above page 1",
+          current["segment"] > 0 or current["offset"] > 0, True)
+
     # Items moved mid-scan: copies hovered before the move are kept, and hovering
     # one of them again afterwards doesn't count it twice.
     session = scanner.new_session(hovered_only=True)

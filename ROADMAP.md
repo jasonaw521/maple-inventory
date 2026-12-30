@@ -93,8 +93,13 @@ $0 for everything above except the optional code signing (~$10/month or more).
   scanner.py; set False to count every slot seen again). The grid reader still follows rows
   for the dots and slot positions. Same-picture slots no longer get a grey "no hover needed"
   ring. "Whole tab" removal only runs if every occupied slot seen was hovered.
-  - Still open: the grid duplicates themselves (scroll linking). Needs a Scan log from a
-    scroll that went wrong to find the cause.
+- **Page 2 hovers refused (live test, Dec 30 evening).** Two causes, both fixed:
+  - Wheel-scrolling with the cursor on the items: the slots are only re-read with the cursor
+    off them, so every hover on the new page was refused silently. Now the scrollbar is
+    watched while the cursor is on the items: a scroll gives a low tone plus "Scrolled: move
+    the cursor off the items once" on the overlay (also on the first refused hover).
+  - A page jump repeating a row of page 1 was linked 5 rows *up*. A view is now never placed
+    against the direction the scrollbar moved. This is a likely cause of the duplicates too.
 
 ## Plan v2 (decided Dec 30, evening)
 Re-scoped after Snail Street (snailstreet.finance) launched: it beats this app on forecasts

@@ -1867,7 +1867,7 @@ def on_tick(state):
         if kind == "marks":
             marker.set_marks(marks, event[1])
             continue
-        if kind == "moved":
+        if kind in ("moved", "scrolled"):
             add_event(state, event[1])
             set_status_text(state, event[1])
             overlay.message(ov, event[1], theme.WARN)
