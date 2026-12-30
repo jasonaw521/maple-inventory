@@ -67,8 +67,18 @@ sources stay within the rules:
 4. **MeowDB / meso.watch, with permission.** One email each; free if they say yes.
 5. **Typed prices** from trading chats or price threads. Typed only: scraping Discord breaks its
    terms.
-6. **mesos.watch Tycoon API** (paid). Jason confirmed the API comes with the Tycoon plan. Still
-   to check: price, NX coverage, terms.
+6. **mesos.watch API** (paid). From Jason's screenshot of the plans page (Dec 30):
+   - **Merchant:** API "1,000 requests a day": "Tokens for your own scripts and tools: your
+     alerts, and item prices and listings as JSON."
+   - **Tycoon:** 5,000 requests a day, plus **sales history and the live listings feed**
+     ("Tycoon only").
+   - This corrects the handoff, which said Merchant included 90 days of sales history.
+   - Merchant costs Jason about $10 a month more than his current plan.
+   - With Merchant only, the app builds its **own** history by saving current prices once or
+     twice a day per owned item (a few hundred requests at most).
+   - Still to check: whether NX / Deco items have prices there.
+   - meso.watch (a different site) also blocks automated reading (403 on /terms, Dec 30).
+     Permission has to be asked by hand.
 
 ## Phase 1: Inventory health (no market data needed). Suggested next build.
 "Not losing value" is mostly about **seeing** where value sits idle or leaks:
