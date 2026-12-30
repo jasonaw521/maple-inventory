@@ -105,15 +105,13 @@ Jason's asks:
   - The offscreen check (marks drawn over the real Deco grid, settings wiring, temp files only)
     passed.
 
+## Live results (Jason, Dec 29)
+- Sounds: "elite".
+- Ring and dots show and line up in fullscreen 1920x1080 on the primary monitor. Hovering works
+  with them on top, so click-through works in practice.
+
 ## Next Session Start Here
-1. **Real-desktop marker check** (click-through, no focus, 0% in capture). It needs the game
-   **not** in front, and it refused to run on Dec 29 because the game was in front. Script:
-   scratchpad `marker_desktop_check.py`. If the scratchpad is gone, rebuild it from this
-   description.
-2. **Live test by Jason:**
-   - Do the chimes sound good, and is the volume right?
-   - Do the ring and dots line up on the slots in fullscreen 1920x1080?
-   - Does hovering still work with the marks on top?
-   - Sort mid-scan: does it say "Items moved" and give the right counts?
-3. If the ring or dots don't show in fullscreen, the game is probably in exclusive fullscreen.
-   Try borderless or windowed.
+1. Still to try live: sort mid-scan. Does it say "Items moved", and are the counts right?
+2. Optional: run the real-desktop marker check (scratchpad `marker_desktop_check.py`; it needs
+   the game **not** in front) to confirm 0% of the marks appear in captures. Not urgent, because
+   live reads are working with the marks on screen.
