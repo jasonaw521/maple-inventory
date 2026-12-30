@@ -1,4 +1,33 @@
-# Inventory value and market companion: plan (v1, Dec 29, 2026)
+# Inventory value and market companion: plan (v2, Dec 30, 2026)
+
+## v2 decisions (Jason, Dec 30)
+- **Sorting** means in-app sorting and filtering, organised as **tagged categories**:
+  - the game tabs (Equip, Use, Etc, Deco…);
+  - **plus categories for how the item was acquired**, which decides how profit is counted.
+
+| Category | What it is | Cost basis | Profit shown as |
+|---|---|---|---|
+| **Flip** | Bought with mesos to sell for more | mesos paid | sale − mesos paid (− FM fee) |
+| **Held: pure** | Monster drops, opened NX boxes, gifts: no mesos paid | 0 mesos (NX/$ spent can be noted separately) | the whole sale = "pure" meso profit |
+| **Investment** | Bought (mesos or NX) to hold for a later peak | what was paid | value now vs paid, and days held |
+| **Keep / use** | Not for sale (worn, collection) | n/a | left out of the value-at-risk list |
+
+  - The app **suggests** a category from what it already knows: source "crate/box/drop" →
+    Held: pure; source "bought" with a meso price → Flip. You confirm or change it, and can
+    add your own tags.
+  - New **Category** column, a category sidebar/tabs next to the game-tab filter, and totals per
+    category (cost, value, realised and unrealised profit).
+- **Price data:** Jason wants to look into the **paid mesos.watch API**.
+  - Its pages **refuse automated reading** (HTTP 403 on /api, /terms and /plans, Dec 30).
+    Not worked around.
+  - A web search confirmed:
+    - The API comes with the paid **Merchant** and **Tycoon** plans.
+    - API calls use no credits; alerts use 1 credit each.
+    - Plans renew monthly.
+    - The site itself is free to browse.
+  - Still unknown: the $ price, **NX / cash item coverage**, and the terms for use in a desktop
+    app.
+  - Jason checks those pages in his browser (or pastes them) **before anything is bought**.
 
 Jason's goals:
 - Cleaner inventory management, and never losing value anywhere in the inventory.
@@ -89,9 +118,19 @@ explainable:
 - mesos.watch: paid, price not checked. Only if wanted.
 
 ## Next Session Start Here
-- Waiting for Jason's answers: (1) what "inventory sorting" means; (2) data path (own Owl scans
-  first, and/or email MeowDB).
-- Suggested build order: Phase 1 (health + sorting) → Phase 2 (price log + F9 Owl scan) →
-  Phase 3 (signals + lifecycle calendar).
+1. **mesos.watch:** Jason reads https://mesos.watch/plans, /api and /terms in his browser, or
+   pastes them here. Decide only once these are known:
+   - the monthly $ price;
+   - whether NX / cash / Deco items are covered;
+   - whether a personal desktop app may call the API and cache results;
+   - whether friends would each need their own key.
+2. **Build now (no price data needed):** Phase 1 with the v2 categories:
+   - a category field plus suggestions;
+   - category filter and totals;
+   - sorting by value / days held / profit;
+   - the value-at-risk list.
+3. **Then:** Phase 2 price log. The table is designed so any source fits: mesos.watch API, F9 Owl
+   scan, typed prices, own sales.
+4. **Then:** Phase 3 signals.
 - Before building the F9 Owl scan, Jason saves 3–4 screenshots of Free Market / Owl search
   results (different items, page counts) to `recordings\`.
