@@ -9,7 +9,8 @@ Scan: in the game, open the inventory tab, press F8, rest the cursor on items
 press F8 again, then approve the summary here. Nothing is saved before you approve.
 
 Screen pixels only; captures only during a scan and only while the game is in
-front. Functions only (Qt widgets are used as-is, no subclasses).
+front. Functions only (Qt widgets are used as-is; the one exception is NumberCell,
+a table cell that sorts by number).
 """
 
 import ctypes
@@ -20,19 +21,22 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QBrush, QColor, QImage, QKeySequence, QPixmap, QShortcut
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import (QBrush, QColor, QDesktopServices, QFont, QImage, QKeySequence, QPixmap,
+                           QShortcut)
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QCompleter, QDialog, QDialogButtonBox,
     QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
-    QListWidget, QMainWindow, QMessageBox, QPushButton, QScrollArea, QSlider, QTableWidget,
+    QListWidget, QMainWindow, QMenu, QMessageBox, QPushButton, QScrollArea, QSlider, QTableWidget,
     QTableWidgetItem, QTabWidget, QTextEdit, QVBoxLayout, QWidget)
 
 import hover_recorder as hr
 import inventory_db as db
 import item_names
+import market
 import marker
 import overlay
+import portfolio
 import scanner
 import sounds
 import theme
@@ -40,10 +44,17 @@ import tooltip_reader as tr
 
 HERE = Path(__file__).resolve().parent
 LOG_FILE = HERE / "app.log"
-ITEM_COLUMNS = ["", "Name", "Tab", "Status", "Date acquired", "Price paid", "Source", "Notes",
-                "First seen", "Last seen", "In list"]
-EDIT_FIELDS = {4: "acquired", 5: "price_paid", 6: "source", 7: "notes"}
-GROUP_COLUMNS = ["", "Name", "Tab", "Count", "Total paid", "In list"]
+ITEM_COLUMNS = ["", "Name", "Tab", "Category", "Value", "Trend 7d", "Signal", "Profit",
+                "Price paid", "Days held", "Flags", "Status", "Date acquired", "Source", "Tags",
+                "Notes", "First seen", "Last seen", "In list"]
+COL = {name: i for i, name in enumerate(ITEM_COLUMNS)}
+EDIT_FIELDS = {COL["Price paid"]: "price_paid", COL["Date acquired"]: "acquired",
+               COL["Source"]: "source", COL["Tags"]: "tags", COL["Notes"]: "notes"}
+GROUP_COLUMNS = ["", "Name", "Tab", "Category", "Count", "Value each", "Total value", "Trend 7d",
+                 "Total paid", "Flags", "In list"]
+GCOL = {name: i for i, name in enumerate(GROUP_COLUMNS)}
+CATEGORY_FILTERS = ["All categories"] + list(portfolio.CATEGORIES.values()) + ["No category"]
+PRICE_REFRESH_MS = 30 * 60 * 1000       # check every 30 min; each item at most every 4 h
 TICK_MS = 50
 LISTED_MARK = "\u2713"          # check mark: name is in the item list
 UNLISTED_MARK = "?"             # not in the list: new item, or a misread to check
@@ -121,7 +132,11 @@ def update_chips(state):
     untradeable = sum(i["status"] == "untradeable" for i in items)
     unlisted = sum(item_row_mark(state, i) == UNLISTED_MARK for i in owned)
     paid = sum(i["price_paid"] or 0 for i in owned)
+    prices = state.get("prices", {})
+    worth = sum(portfolio.value(i, prices) or 0 for i in owned)
     chips = state["widgets"]["chips"]
+    chips["value"].setText(f"<b style='color:{theme.ACCENT}'>{portfolio.short_mesos(worth) or 0}"
+                           "</b> market value")
     chips["owned"].setText(f"<b>{len(owned)}</b> owned")
     chips["untradeable"].setText(f"<b style='color:{theme.UNTRADABLE}'>{untradeable}</b> untradeable")
     chips["unlisted"].setText(f"<b style='color:{theme.WARN}'>{unlisted}</b> not in list")
@@ -135,14 +150,117 @@ def item_row_mark(state, item):
     return list_mark(state.get("names"), item["name"], item["tab"])
 
 
-def refresh_items(state):
+SORT_ROLE = Qt.UserRole + 3
+
+
+class NumberCell(QTableWidgetItem):
+    """The one class in the app: Qt sorts table cells by their text, and its
+    tables drop thousands separators from real numbers, so a cell that shows
+    "2,000,000" but sorts by the number needs its own comparison."""
+
+    def __lt__(self, other):
+        a, b = self.data(SORT_ROLE), other.data(SORT_ROLE)
+        if a is None or b is None:
+            return (a is None) and (b is not None)     # empty cells sort first
+        return a < b
+
+
+def number_item(value, text=None):
+    """A cell showing the number with commas (sorts by number). text: tooltip."""
+    item = NumberCell("" if value is None else f"{value:,.0f}")
+    item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+    if value is not None:
+        item.setData(SORT_ROLE, float(value))
+    if text:
+        item.setToolTip(text)
+    return item
+
+
+def editable_number(item):
+    item.setFlags(item.flags() | Qt.ItemIsEditable)
+    return item
+
+
+def price_item(price, amount):
+    """Value cell: number, tooltip with range and liquidity, link kept for double-click."""
+    item = number_item(amount)
+    if price:
+        item.setToolTip(f"Typical {portfolio.short_mesos(price.get('typical'))}, range "
+                        f"{portfolio.short_mesos(price.get('low'))} - "
+                        f"{portfolio.short_mesos(price.get('high'))}, liquidity "
+                        f"{price.get('liquidity') or '?'}\nFrom MesoWatch, looked up "
+                        f"{price.get('at', '?')[:16]}. Double-click to open {price.get('url')}")
+        item.setData(Qt.UserRole + 2, price.get("url"))
+    return item
+
+
+def category_item(item_or_none, suggestion):
+    if item_or_none:
+        cell = text_item(portfolio.label(item_or_none))
+    else:
+        cell = text_item(f"suggest: {portfolio.label(suggestion)}" if suggestion else "")
+        font = QFont()
+        font.setItalic(True)
+        cell.setFont(font)
+        cell.setForeground(QBrush(QColor(theme.MUTED)))
+        cell.setToolTip("No category yet. Select items and use Category, or "
+                        "'Use suggestions'.")
+    return cell
+
+
+def trend_item(price):
+    cell = text_item(market.trend_text(price))
+    t = (price or {}).get("trend7d")
+    if t is not None and t <= -10:
+        cell.setForeground(QBrush(QColor(theme.BAD)))
+    elif t is not None and t >= 10:
+        cell.setForeground(QBrush(QColor(theme.GOOD)))
+    return cell
+
+
+def flags_item(flags):
+    cell = text_item(", ".join(flags))
+    if flags:
+        cell.setForeground(QBrush(QColor(theme.WARN)))
+    return cell
+
+
+def filtered_items(state):
+    """Items after the search box and the tab / category / value-at-risk filters,
+    with each item's flags worked out (item["flags"])."""
     widgets, con = state["widgets"], state["con"]
-    items = db.list_items(con, widgets["show_removed"].isChecked())
+    prices = state.get("prices", {})
+    every = db.list_items(con, widgets["show_removed"].isChecked())
+    copies = portfolio.copies_by_name(every)
     search = widgets["search"].text().strip().lower()
     tab = widgets["tab_filter"].currentText()
-    items = [i for i in items if (not search or search in i["name"].lower()
-                                  or search in (i["notes"] or "").lower())
-             and (tab == "All tabs" or i["tab"] == tab)]
+    category = widgets["category_filter"].currentText()
+    risk_only = widgets["risk_only"].isChecked()
+    items = []
+    for i in every:
+        text = " ".join([i["name"], i["notes"] or "", i["tags"] or ""]).lower()
+        if search and search not in text:
+            continue
+        if tab != "All tabs" and i["tab"] != tab:
+            continue
+        if category == "No category" and i["category"]:
+            continue
+        if category not in ("All categories", "No category") and \
+                portfolio.label(i["category"]) != category:
+            continue
+        i["flags"] = (portfolio.risk_flags(i, prices, copies.get(i["name"], 1))
+                      if i["status"] == "owned" else [])
+        if risk_only and not i["flags"]:
+            continue
+        items.append(i)
+    return items
+
+
+def refresh_items(state):
+    widgets = state["widgets"]
+    prices = state.get("prices", {})
+    items = filtered_items(state)
     table = widgets["items"]
     state["loading"] = True
     table.setSortingEnabled(False)
@@ -151,25 +269,39 @@ def refresh_items(state):
         groups = {}
         for i in items:
             g = groups.setdefault((i["name"], i["icon"], i["tab"]),
-                                  {"count": 0, "paid": 0.0, "picture": i["picture"],
-                                   "mark": item_row_mark(state, i)})
-            g["count"] += 1
+                                  {"ids": [], "paid": 0.0, "picture": i["picture"],
+                                   "mark": item_row_mark(state, i), "categories": set(),
+                                   "flags": i["flags"], "first": i})
+            g["ids"].append(i["id"])
             g["paid"] += i["price_paid"] or 0
+            g["categories"].add(i["category"])
         table.setColumnCount(len(GROUP_COLUMNS))
         table.setHorizontalHeaderLabels(GROUP_COLUMNS)
         table.setRowCount(len(groups))
         for r, ((name, _, tab_name), g) in enumerate(sorted(groups.items())):
             icon = text_item("")
             icon.setData(Qt.DecorationRole, pixmap_from_png(g["picture"]))
+            icon.setData(Qt.UserRole + 1, g["ids"])
             table.setItem(r, 0, icon)
-            table.setItem(r, 1, text_item(name))
-            table.setItem(r, 2, text_item(tab_name))
-            count = QTableWidgetItem()
-            count.setData(Qt.DisplayRole, g["count"])
-            count.setFlags(count.flags() & ~Qt.ItemIsEditable)
-            table.setItem(r, 3, count)
-            table.setItem(r, 4, text_item(money(g["paid"]) if g["paid"] else ""))
-            table.setItem(r, 5, mark_item(g["mark"]))
+            table.setItem(r, GCOL["Name"], text_item(name))
+            table.setItem(r, GCOL["Tab"], text_item(tab_name))
+            cats = g["categories"]
+            if len(cats) == 1:
+                only = next(iter(cats))
+                table.setItem(r, GCOL["Category"],
+                              category_item(only, portfolio.suggest_category(g["first"])))
+            else:
+                table.setItem(r, GCOL["Category"], text_item("mixed"))
+            table.setItem(r, GCOL["Count"], number_item(len(g["ids"])))
+            price = prices.get(name)
+            each = portfolio.value(g["first"], prices)
+            table.setItem(r, GCOL["Value each"], price_item(price, each))
+            table.setItem(r, GCOL["Total value"],
+                          price_item(price, None if each is None else each * len(g["ids"])))
+            table.setItem(r, GCOL["Trend 7d"], trend_item(price))
+            table.setItem(r, GCOL["Total paid"], number_item(g["paid"] or None))
+            table.setItem(r, GCOL["Flags"], flags_item(g["flags"]))
+            table.setItem(r, GCOL["In list"], mark_item(g["mark"]))
     else:
         table.setColumnCount(len(ITEM_COLUMNS))
         table.setHorizontalHeaderLabels(ITEM_COLUMNS)
@@ -178,22 +310,193 @@ def refresh_items(state):
             icon = text_item("")
             icon.setData(Qt.DecorationRole, pixmap_from_png(i["picture"]))
             icon.setData(Qt.UserRole, i["id"])
+            icon.setData(Qt.UserRole + 1, [i["id"]])
             table.setItem(r, 0, icon)
-            values = [i["name"], i["tab"], i["status"], i["acquired"], money(i["price_paid"]),
-                      i["source"], i["notes"], i["first_seen"], i["last_seen"]]
-            for c, value in enumerate(values, start=1):
-                table.setItem(r, c, text_item(value, editable=c in EDIT_FIELDS))
-            table.setItem(r, len(values) + 1, mark_item(item_row_mark(state, i)))
+            price = prices.get(i["name"])
+            amount, kind = portfolio.profit(i, prices)
+            label, reason = market.signal(price) if i["status"] == "owned" else ("", "")
+            cells = {
+                "Name": text_item(i["name"]),
+                "Tab": text_item(i["tab"]),
+                "Category": category_item(i["category"], portfolio.suggest_category(i)),
+                "Value": price_item(price, portfolio.value(i, prices)),
+                "Trend 7d": trend_item(price),
+                "Signal": text_item(label),
+                "Profit": number_item(amount, kind or None),
+                "Price paid": editable_number(number_item(i["price_paid"])),
+                "Days held": number_item(portfolio.days_held(i)),
+                "Flags": flags_item(i["flags"]),
+                "Status": text_item(i["status"]),
+                "Date acquired": text_item(i["acquired"], editable=True),
+                "Source": text_item(i["source"], editable=True),
+                "Tags": text_item(i["tags"], editable=True),
+                "Notes": text_item(i["notes"], editable=True),
+                "First seen": text_item(i["first_seen"]),
+                "Last seen": text_item(i["last_seen"]),
+                "In list": mark_item(item_row_mark(state, i)),
+            }
+            if reason:
+                cells["Signal"].setToolTip(reason)
+            if amount is not None:
+                cells["Profit"].setForeground(QBrush(QColor(theme.GOOD if amount >= 0
+                                                            else theme.BAD)))
             colour = STATUS_COLOURS.get(i["status"])
             if colour:
-                table.item(r, 3).setForeground(QBrush(QColor(colour)))
+                cells["Status"].setForeground(QBrush(QColor(colour)))
+            for name, cell in cells.items():
+                table.setItem(r, COL[name], cell)
     table.setSortingEnabled(True)
     table.resizeColumnsToContents()
+    for c in range(table.columnCount()):
+        table.setColumnWidth(c, min(table.columnWidth(c), 320))
     state["loading"] = False
     names = len({i["name"] for i in items})
     widgets["counts"].setText(f"{len(items)} items, {names} different names. "
                               f"Saved automatically in {db.DB_FILE.name}; kept between runs.")
+    widgets["totals"].setText(totals_text(state))
     update_chips(state)
+
+
+def totals_text(state):
+    """One line per category: count, cost, market value, profit."""
+    items = db.list_items(state["con"], show_removed=True)
+    totals = portfolio.category_totals(items, state.get("prices", {}))
+    parts = []
+    for key in list(portfolio.CATEGORIES) + [""]:
+        t = totals.get(key)
+        if not t or not (t["count"] or t["realised"]):
+            continue
+        name = portfolio.label(key) or "No category"
+        bits = [f"<b>{name}</b> {t['count']}"]
+        if t["cost"]:
+            bits.append(f"cost {portfolio.short_mesos(t['cost'])}")
+        if t["priced"]:
+            bits.append(f"value {portfolio.short_mesos(t['value'])}")
+        if t["unrealised"] and key != "keep":
+            colour = theme.GOOD if t["unrealised"] >= 0 else theme.BAD
+            bits.append(f"<span style='color:{colour}'>{portfolio.short_mesos(t['unrealised'])}"
+                        " if sold</span>")
+        if t["realised"]:
+            colour = theme.GOOD if t["realised"] >= 0 else theme.BAD
+            bits.append(f"<span style='color:{colour}'>{portfolio.short_mesos(t['realised'])}"
+                        " made</span>")
+        parts.append(" \u00b7 ".join(bits))
+    return " &nbsp;&nbsp;|&nbsp;&nbsp; ".join(parts) or "No items yet."
+
+
+def selected_any_ids(state):
+    """Item ids of the selected rows, in either view (a group row = all its items)."""
+    table = state["widgets"]["items"]
+    ids = []
+    for r in sorted({index.row() for index in table.selectedIndexes()}):
+        cell = table.item(r, 0)
+        if cell and cell.data(Qt.UserRole + 1):
+            ids.extend(cell.data(Qt.UserRole + 1))
+    return ids
+
+
+def set_selected_category(state, category):
+    ids = selected_any_ids(state)
+    if not ids:
+        QMessageBox.information(state["window"], "Nothing selected", "Select items first.")
+        return
+    changed = db.set_category(state["con"], ids, category)
+    set_status_text(state, f"Category set on {changed} item(s)." if category else
+                    f"Category cleared on {changed} item(s).")
+    refresh_items(state)
+    refresh_history(state)
+
+
+def apply_suggestions(state):
+    """Give each selected item (or, with none selected, every item without a
+    category) its suggested category, after a Yes/No."""
+    items = {i["id"]: i for i in db.list_items(state["con"], show_removed=True)}
+    ids = selected_any_ids(state) or [i for i, item in items.items() if not item["category"]]
+    plan = {}
+    for item_id in ids:
+        item = items.get(item_id)
+        if item and not item["category"]:
+            suggestion = portfolio.suggest_category(item)
+            if suggestion:
+                plan.setdefault(suggestion, []).append(item_id)
+    if not plan:
+        QMessageBox.information(state["window"], "No suggestions",
+                                "No suggestions for these items. Suggestions come from the "
+                                "Source and Price paid columns (e.g. source 'crate' -> Held: "
+                                "pure, a price paid -> Flip).")
+        return
+    lines = "\n".join(f"{portfolio.label(k)}: {len(v)} item(s)" for k, v in plan.items())
+    answer = QMessageBox.question(state["window"], "Use suggestions",
+                                  f"Set these categories?\n\n{lines}",
+                                  QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+    if answer != QMessageBox.Yes:
+        return
+    for category, item_ids in plan.items():
+        db.set_category(state["con"], item_ids, category)
+    set_status_text(state, f"Suggested categories set on {sum(map(len, plan.values()))} item(s).")
+    refresh_items(state)
+    refresh_history(state)
+
+
+def open_price_page(state, row, column):
+    cell = state["widgets"]["items"].item(row, column)
+    url = cell.data(Qt.UserRole + 2) if cell else None
+    if url:
+        QDesktopServices.openUrl(QUrl(url))
+
+
+# ---------- Market prices (MesoWatch public API, see market.py) ----------
+def start_prices_refresh(state, by_hand=False):
+    """Look up owned items not checked in the last 4 hours, in the background."""
+    if not state["settings"].get("market_on", True):
+        if by_hand:
+            set_status_text(state, "Market prices are turned off (Scan & settings).")
+        return
+    if state.get("prices_thread") and state["prices_thread"].is_alive():
+        return
+    owned = sorted({i["name"] for i in db.list_items(state["con"]) if i["status"] == "owned"})
+    names = market.due(state["con"], owned)
+    if not names:
+        if by_hand:
+            set_status_text(state, "Prices are up to date (each item is looked up at most "
+                                   f"every {market.CACHE_HOURS} hours).")
+        return
+    set_status_text(state, f"Looking up {len(names)} price(s) on MesoWatch...")
+
+    def work():
+        state["prices_report"] = market.fetch(names, stop=lambda: state.get("closing"))
+
+    state["prices_thread"] = threading.Thread(target=work, daemon=True)
+    state["prices_thread"].start()
+
+
+def finish_prices_refresh(state):
+    found, state["prices_report"] = state["prices_report"], None
+    have, missing, errors = market.save(state["con"], found)
+    state["prices"] = market.latest(state["con"])
+    text = f"Prices: {have} found on MesoWatch"
+    if missing:
+        text += f", {missing} not listed there"
+    if errors:
+        text += f", {errors} failed (offline?)"
+        first = next(r["error"] for r in found.values() if isinstance(r, dict) and "error" in r)
+        log_error(f"prices: {errors} lookup(s) failed, e.g. {first}")
+    add_event(state, text)
+    set_status_text(state, text + ".")
+    refresh_items(state)
+
+
+def delete_market_data(state):
+    answer = QMessageBox.question(
+        state["window"], "Delete stored prices",
+        "Delete every price looked up from MesoWatch (the running log too)? Your own data "
+        "(price paid, sale prices) is kept.", QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+    if answer != QMessageBox.Yes:
+        return
+    removed = market.delete_all(state["con"])
+    state["prices"] = {}
+    set_status_text(state, f"Deleted {removed} stored MesoWatch row(s).")
+    refresh_items(state)
 
 
 def on_item_edited(state, item):
@@ -207,7 +510,8 @@ def on_item_edited(state, item):
     try:
         db.update_item(state["con"], item_id, field, item.text().strip() or None)
     except ValueError:
-        QMessageBox.warning(state["window"], "Not saved", "Price paid must be a number.")
+        QMessageBox.warning(state["window"], "Not saved",
+                            "Price paid must be a number (e.g. 2500000, 2.5m or 95k).")
     refresh_items(state)
     refresh_history(state)
 
@@ -225,12 +529,30 @@ def mark_selected(state, status):
         QMessageBox.information(state["window"], "Nothing selected",
                                 "Select items in the list first (not in grouped view).")
         return
+    price = None
+    if status == "sold":
+        while True:
+            text, ok = QInputDialog.getText(
+                state["window"], "Mark sold",
+                f"Mark {len(ids)} item(s) as sold.\n\nSale price per item in mesos (optional, "
+                "e.g. 2.5m or 95k). Used for profit made:")
+            if not ok:
+                return
+            try:
+                price = portfolio.parse_mesos(text)
+                break
+            except ValueError:
+                QMessageBox.warning(state["window"], "Not a price",
+                                    "Type a number like 2500000, 2.5m or 95k (or leave it empty).")
     reason, ok = QInputDialog.getText(state["window"], f"Mark {status}",
                                       f"Mark {len(ids)} item(s) as {status}. Note (optional):")
     if not ok:
         return
     for item_id in ids:
-        db.set_status(state["con"], item_id, status, reason or status)
+        if status == "sold":
+            db.mark_sold(state["con"], item_id, price, reason or status)
+        else:
+            db.set_status(state["con"], item_id, status, reason or status)
     refresh_items(state)
     refresh_history(state)
 
@@ -523,6 +845,8 @@ def on_tick(state):
         return
     if state.get("names_report") is not None and not state["live"]["scanning"]:
         finish_names_refresh(state)
+    if state.get("prices_report") is not None and not state["live"]["scanning"]:
+        finish_prices_refresh(state)
     try:
         events = scanner.tick(state["live"], state["user32"], state["screen"], state["model"],
                               state.get("names"))
@@ -594,6 +918,7 @@ def apply_options(state):
     settings["volume"] = w["volume"].value()
     settings["marks_on"] = w["marks_on"].isChecked()
     settings["marks_dots"] = w["marks_dots"].isChecked()
+    settings["market_on"] = w["market_on"].isChecked()
     w["volume"].setEnabled(settings["beeps"])
     w["marks_dots"].setEnabled(settings["marks_on"])
     state["live"]["beeps"] = settings["beeps"]
@@ -626,7 +951,7 @@ def build_window(state):
     top.addWidget(title)
     top.addSpacing(16)
     w["chips"] = {}
-    for key in ("owned", "untradeable", "unlisted", "paid"):
+    for key in ("owned", "value", "untradeable", "unlisted", "paid"):
         chip = QLabel()
         chip.setObjectName("chip")
         w["chips"][key] = chip
@@ -643,11 +968,29 @@ def build_window(state):
     inv_layout = QVBoxLayout(inventory)
     bar = QHBoxLayout()
     w["search"] = QLineEdit()
-    w["search"].setPlaceholderText("Search names and notes")
+    w["search"].setPlaceholderText("Search names, notes and tags")
     w["tab_filter"] = QComboBox()
     w["tab_filter"].addItems(["All tabs", "Deco", "Cash", "Equip", "Use", "Set Up", "Etc"])
+    w["category_filter"] = QComboBox()
+    w["category_filter"].addItems(CATEGORY_FILTERS)
+    w["risk_only"] = QCheckBox("Value at risk only")
+    w["risk_only"].setToolTip("Owned items that may be losing value: extra copies, falling "
+                              "prices, no market price, no category, price paid missing, held "
+                              "a long time. The Flags column says why.")
     w["grouped"] = QCheckBox("Group by name")
     w["show_removed"] = QCheckBox("Show removed / sold / untradeable")
+    category = QPushButton("Category \u25be")
+    category_menu = QMenu(category)
+    for key, name in portfolio.CATEGORIES.items():
+        category_menu.addAction(name, lambda key=key: set_selected_category(state, key))
+    category_menu.addSeparator()
+    category_menu.addAction("Use suggestions", lambda: apply_suggestions(state))
+    category_menu.addAction("Clear category", lambda: set_selected_category(state, None))
+    category.setMenu(category_menu)
+    category.setToolTip("Set the category of the selected items (works in grouped view too)")
+    prices_button = QPushButton("Update prices")
+    prices_button.setToolTip("Look up owned items on MesoWatch (each at most every "
+                             f"{market.CACHE_HOURS} hours)")
     sold = QPushButton("Mark sold")
     stamped = QPushButton("Mark stamped")
     delete = QPushButton("Delete selected")
@@ -656,12 +999,19 @@ def build_window(state):
     delete.setObjectName("danger")
     clear.setObjectName("danger")
     w["search"].setMinimumWidth(240)
-    for widget in (w["search"], w["tab_filter"], w["grouped"], w["show_removed"]):
+    for widget in (w["search"], w["tab_filter"], w["category_filter"], w["risk_only"],
+                   w["grouped"], w["show_removed"]):
         bar.addWidget(widget)
     bar.addStretch(1)
-    for widget in (sold, stamped, delete, clear):
-        bar.addWidget(widget)
+    actions = QHBoxLayout()
+    w["totals"] = QLabel()
+    w["totals"].setObjectName("muted")
+    w["totals"].setTextFormat(Qt.RichText)
+    actions.addWidget(w["totals"], 1)
+    for widget in (category, prices_button, sold, stamped, delete, clear):
+        actions.addWidget(widget)
     inv_layout.addLayout(bar)
+    inv_layout.addLayout(actions)
     w["items"] = QTableWidget()
     w["items"].setSelectionBehavior(QAbstractItemView.SelectRows)
     w["items"].verticalHeader().setVisible(False)
@@ -675,7 +1025,14 @@ def build_window(state):
     inv_layout.addWidget(w["items"])
     w["counts"] = QLabel()
     w["counts"].setObjectName("muted")
-    inv_layout.addWidget(w["counts"])
+    credit = QLabel(f"<a href='https://meso.watch' style='color:{theme.MUTED}'>"
+                    f"{market.CREDIT}</a>")
+    credit.setOpenExternalLinks(True)
+    credit.setObjectName("muted")
+    footer = QHBoxLayout()
+    footer.addWidget(w["counts"], 1)
+    footer.addWidget(credit)
+    inv_layout.addLayout(footer)
     tabs.addTab(inventory, "Inventory")
 
     w["history"] = QTableWidget(0, 5)
@@ -713,9 +1070,22 @@ def build_window(state):
         f"{LISTED_MARK} = listed, {UNLISTED_MARK} = not listed (a new item the list doesn't "
         "have yet, or a misread). Unlisted names are still saved and are re-checked whenever "
         "the list updates (at start-up, or with 'Update item list').</p>"
-        f"<p><small>{item_names.CREDIT}. Item names are &copy; Nexon. This app is unofficial "
+        "<p><b>Categories and value</b>: each item can be <b>Flip</b> (bought with mesos to "
+        "resell: profit = sale - price paid), <b>Held: pure</b> (drops, opened NX boxes: no "
+        "mesos paid, so the whole sale is profit), <b>Investment</b> (held for a later peak) or "
+        "<b>Keep</b> (not for sale). Select items and use <b>Category</b>; 'Use suggestions' "
+        "fills them in from Source and Price paid. Prices accept 2.5m / 95k.</p>"
+        "<p><b>Market prices</b> come from MesoWatch's free public API (4-hour delayed "
+        "aggregates): only items you own, each looked up at most every 4 hours, one snapshot a "
+        "day kept on this PC as your own price log (never shared). <b>Signal</b> shows Sell / "
+        "Buy zone once 7 days are logged. <b>Value at risk only</b> lists owned items that may "
+        "be losing value; the Flags column says why.</p>"
+        f"<p><small>{item_names.CREDIT}. {market.CREDIT.split('.')[0]} "
+        "(<a href='https://meso.watch'>meso.watch</a>), used under its terms. Item names are "
+        "&copy; Nexon. This app is unofficial "
         "and not affiliated with Nexon or OSMS.</small></p>")
     help_text.setWordWrap(True)
+    help_text.setOpenExternalLinks(True)
     help_text.setAlignment(Qt.AlignTop)
     help_page = QWidget()
     help_layout = QVBoxLayout(help_page)
@@ -740,6 +1110,10 @@ def build_window(state):
     w["marks_dots"].setChecked(settings.get("marks_dots", True))
     w["marks_dots"].setEnabled(w["marks_on"].isChecked())
     w["beeps"].setChecked(settings.get("beeps", True))
+    w["market_on"] = QCheckBox("Look up market prices on MesoWatch")
+    w["market_on"].setToolTip("Free public API, within MesoWatch's terms: owned items only, each "
+                              f"at most every {market.CACHE_HOURS} hours, kept on this PC only.")
+    w["market_on"].setChecked(settings.get("market_on", True))
     boxes = (w["overlay_on"], w["overlay_always"], w["marks_on"], w["marks_dots"], w["beeps"])
     for i, box in enumerate(boxes):
         options_layout.addWidget(box, i // 2, i % 2)
@@ -759,6 +1133,12 @@ def build_window(state):
     volume_row.addWidget(w["volume"], 1)
     volume_row.addWidget(preview)
     options_layout.addLayout(volume_row, 2, 1)
+    options_layout.addWidget(w["market_on"], 3, 0)
+    w["market_on"].toggled.connect(lambda _: apply_options(state))
+    delete_prices = QPushButton("Delete stored prices...")
+    delete_prices.setToolTip("Remove every price looked up from MesoWatch, including the log")
+    delete_prices.clicked.connect(lambda: delete_market_data(state))
+    options_layout.addWidget(delete_prices, 3, 1, Qt.AlignLeft)
     help_layout.addWidget(options)
     help_layout.addStretch(1)
     help_page.setObjectName("page")
@@ -768,6 +1148,10 @@ def build_window(state):
     w["search"].textChanged.connect(lambda _: refresh_items(state))
     w["tab_filter"].currentTextChanged.connect(lambda _: refresh_items(state))
     w["grouped"].toggled.connect(lambda _: refresh_items(state))
+    w["category_filter"].currentTextChanged.connect(lambda _: refresh_items(state))
+    w["risk_only"].toggled.connect(lambda _: refresh_items(state))
+    w["items"].cellDoubleClicked.connect(lambda r, c: open_price_page(state, r, c))
+    prices_button.clicked.connect(lambda: start_prices_refresh(state, by_hand=True))
     w["show_removed"].toggled.connect(lambda _: refresh_items(state))
     w["items"].itemChanged.connect(lambda item: on_item_edited(state, item))
     sold.clicked.connect(lambda: mark_selected(state, "sold"))
@@ -811,14 +1195,21 @@ def main():
     state = {"con": db.connect(), "model": tr.load_glyphs(), "user32": user32,
              "screen": open_screen(), "live": scanner.new_live(), "widgets": {},
              "loading": False, "busy": False, "hover_counts": {},
-             "names": item_names.load_names(), "names_report": None, "settings": settings}
+             "names": item_names.load_names(), "names_report": None, "settings": settings,
+             "prices_report": None}
     state["live"]["beeps"] = settings.get("beeps", True)
     state["live"]["volume"] = settings.get("volume", 70)
     state["overlay"] = overlay.build(settings)
     state["marker"] = marker.build(settings)
+    state["prices"] = market.latest(state["con"])
     state["window"] = build_window(state)
     if "--smoke-test" not in sys.argv:
         start_names_refresh(state)
+        start_prices_refresh(state)
+        prices_timer = QTimer()
+        prices_timer.timeout.connect(lambda: start_prices_refresh(state))
+        prices_timer.start(PRICE_REFRESH_MS)
+        state["prices_timer"] = prices_timer
     if not is_admin():
         set_status_text(state, "Not running as admin: F8 won't reach the app while the game "
                                "is in front. Restart with start_app.bat and approve.")
@@ -842,6 +1233,7 @@ def main():
     if "--smoke-test" in sys.argv:          # for automated checks: build, tick, quit
         QTimer.singleShot(1500, app.quit)
     app.exec()
+    state["closing"] = True
     overlay.remember_position(state["overlay"])
     state["screen"].close()
     state["con"].close()

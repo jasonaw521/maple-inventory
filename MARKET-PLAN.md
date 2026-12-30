@@ -191,6 +191,46 @@ explainable:
 - MeowDB API: free if they grant it (costs you an email).
 - mesos.watch: paid, price not checked. Only if wanted.
 
+## Built Dec 30: Phase 1 + categories + MesoWatch values
+- **inventory_db:**
+  - New item columns: `category`, `tags`, `sold_price`, `sold_at`. Older databases gain them
+    automatically.
+  - New tables: `price_lookups` and `prices`.
+  - New functions: `set_category`, `mark_sold`.
+  - Price paid accepts typed shorthand like "2.5m" or "95k".
+- **portfolio.py:**
+  - Categories: flip, pure, investment, keep.
+  - `suggest_category` (from Source and Price paid).
+  - Cost, value and profit (realised / unrealised); pure items cost 0.
+  - `risk_flags`: copies, falling 7-day trend ≤ −15%, no market price, old price, price paid
+    missing, no category, held 60+ days.
+  - `category_totals`, `parse_mesos`, `short_mesos`.
+- **market.py:** MesoWatch public API.
+  - Searches by name and needs an exact match. Gendered (M)/(F) names are searched without the
+    suffix.
+  - 4-hour cache per item, at least 1.5 s between calls, one snapshot per item per day.
+  - Failed lookups aren't stored, so they're retried next time.
+  - `signal`: sell zone / buy zone once 7 days are logged. Before that it only shows the trend.
+  - `delete_all`.
+- **app.py:**
+  - New columns: Category (shows "suggest: …" in italics until one is set), Value, Trend 7d,
+    Signal, Profit, Days held, Flags, Tags.
+  - New filters: category and "Value at risk only".
+  - Category menu works in grouped view too, and includes "Use suggestions".
+  - "Update prices" button, plus checks at start-up and every 30 minutes. Each item is still
+    looked up at most every 4 hours.
+  - Mark sold asks for the sale price.
+  - A totals line per category, and a "market value" chip.
+  - MesoWatch credit link; double-clicking a price opens its meso.watch page.
+  - Settings: a toggle for market prices and a "Delete stored prices…" button.
+  - `NumberCell`, the app's only class: Qt sorts table cells by their text and drops thousands
+    separators from numbers, so this cell shows commas and sorts by value.
+- **Tests:**
+  - test_market.py (new, offline, 48 checks): ALL OK.
+  - test_scan: 0 wrong, 0 problems. test_names: ALL OK.
+  - Offscreen UI check with fake prices and temp files only (suggestions, grouped category,
+    risk filter, sold with price, double-click link, delete prices): passed.
+
 ## Next Session Start Here
 1. **mesos.watch:** Jason reads https://mesos.watch/plans, /api and /terms in his browser, or
    pastes them here. Decide only once these are known:
@@ -198,7 +238,9 @@ explainable:
    - whether NX / cash / Deco items are covered;
    - whether a personal desktop app may call the API and cache results;
    - whether friends would each need their own key.
-2. **Build now (no price data needed):** Phase 1 with the v2 categories:
+2. **Done Dec 30** (see "Built Dec 30" above). Next: Jason's live check. Do the real lookups find
+   his items, do the suggested categories make sense, and is the value-at-risk list useful?
+   Originally planned: Phase 1 with the v2 categories:
    - a category field plus suggestions;
    - category filter and totals;
    - sorting by value / days held / profit;

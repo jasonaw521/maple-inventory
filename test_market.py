@@ -1,0 +1,197 @@
+"""
+Offline tests for categories, profit, value at risk and the MesoWatch price log.
+No network: MesoWatch answers are faked. Temp databases only.
+
+  py test_market.py
+"""
+
+import json
+import sqlite3
+import tempfile
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import inventory_db as db
+import market
+import portfolio
+
+problems = 0
+
+
+def check(label, got, want):
+    global problems
+    ok = got == want
+    problems += not ok
+    print(f"    {label}: {got!r} {'ok' if ok else 'WRONG (expected ' + repr(want) + ')'}")
+
+
+def fake_api(table):
+    """opener for market.search: answers from {query: [results]}; counts calls."""
+    calls = []
+
+    def opener(url, headers):
+        calls.append((url, headers["User-Agent"]))
+        query = url.split("q=", 1)[1].split("&", 1)[0]
+        from urllib.parse import unquote
+        return json.dumps({"results": table.get(unquote(query), [])}).encode()
+    return opener, calls
+
+
+def result(name, typical, trend=0, slug=None):
+    slug = slug or name.lower().replace(" ", "-")
+    return {"type": "item", "slug": slug, "name": name, "category": "Cash Shop",
+            "market": {"typical": typical, "low": typical * 0.8, "high": typical * 1.3,
+                       "trend7d": trend, "liquidity": "high",
+                       "snapshotAt": "2026-12-30T04:00:00.000Z"},
+            "url": f"https://meso.watch/item/{slug}"}
+
+
+def main():
+    print("Prices typed by hand:")
+    check("2.5m", portfolio.parse_mesos("2.5m"), 2_500_000)
+    check("95k", portfolio.parse_mesos("95k"), 95_000)
+    check("1,200,000", portfolio.parse_mesos("1,200,000"), 1_200_000)
+    check("empty", portfolio.parse_mesos(" "), None)
+    try:
+        portfolio.parse_mesos("abc")
+        check("abc refused", False, True)
+    except ValueError:
+        check("abc refused", True, True)
+    check("short 2,000,000", portfolio.short_mesos(2_000_000), "2.0m")
+    check("short -95,000", portfolio.short_mesos(-95_000), "-95k")
+
+    print("Category suggestions:")
+    check("source crate", portfolio.suggest_category({"source": "Crate"}), "pure")
+    check("source monster drop", portfolio.suggest_category({"source": "monster drop"}), "pure")
+    check("source bought (FM)", portfolio.suggest_category({"source": "bought FM"}), "flip")
+    check("price paid only", portfolio.suggest_category({"price_paid": 500000}), "flip")
+    check("nothing known", portfolio.suggest_category({}), None)
+
+    print("Profit:")
+    prices = {"Dark Seraphim": {"typical": 2_000_000, "trend7d": -22},
+              "Jacket": {"typical": 95_000, "trend7d": 0}}
+    flip = {"name": "Dark Seraphim", "category": "flip", "price_paid": 1_500_000, "status": "owned"}
+    pure = {"name": "Dark Seraphim", "category": "pure", "price_paid": None, "status": "owned"}
+    sold = {"name": "Jacket", "category": "flip", "price_paid": 80_000, "status": "sold",
+            "sold_price": 100_000}
+    check("flip, unrealised", portfolio.profit(flip, prices), (500_000, "unrealised"))
+    check("pure: whole value", portfolio.profit(pure, prices), (2_000_000, "unrealised"))
+    check("sold: realised", portfolio.profit(sold, prices), (20_000, "realised"))
+    check("flip without price paid", portfolio.profit({**flip, "price_paid": None}, prices),
+          (None, ""))
+    check("no market price", portfolio.profit({**flip, "name": "Unknown"}, prices), (None, ""))
+
+    print("Value at risk:")
+    today = datetime(2026, 12, 30)
+    old = {"name": "Jacket", "category": None, "status": "owned", "price_paid": None,
+           "first_seen": "2026-10-01 10:00:00"}
+    check("2 copies, falling, no category, long held",
+          portfolio.risk_flags({**old, "name": "Dark Seraphim"}, prices, 2, today),
+          ["2 copies", "falling -22% (7d)", "no category", "held 90 days"])
+    check("flip without price paid, no market price",
+          portfolio.risk_flags({**old, "name": "Nope", "category": "flip"}, prices, 1, today),
+          ["no market price", "price paid missing"])
+    check("keep: never flagged",
+          portfolio.risk_flags({**old, "category": "keep"}, prices, 3, today), [])
+    check("healthy flip", portfolio.risk_flags(
+        {**old, "category": "flip", "price_paid": 80_000, "first_seen": "2026-12-28 10:00:00"},
+        prices, 1, today), [])
+
+    print("Category totals:")
+    totals = portfolio.category_totals([flip, pure, sold], prices)
+    check("flip: count, cost, value, unrealised, realised",
+          (totals["flip"]["count"], totals["flip"]["cost"], totals["flip"]["value"],
+           totals["flip"]["unrealised"], totals["flip"]["realised"]),
+          (1, 1_500_000, 2_000_000, 500_000, 20_000))
+    check("pure: cost 0, all profit", (totals["pure"]["cost"], totals["pure"]["unrealised"]),
+          (0.0, 2_000_000))
+
+    print("MesoWatch lookups (faked, offline):")
+    with tempfile.TemporaryDirectory() as folder:
+        con = db.connect(Path(folder) / "t.db")
+        api = {"Dark Seraphim": [result("Dark Seraphim", 2_000_000, -22)],
+               "Red Hwarang Shirt": [result("Red Hwarang Shirt", 300_000)],
+               "Snow": [result("Snow Bear Beanie", 50_000)]}
+        opener, calls = fake_api(api)
+        names = ["Dark Seraphim", "Red Hwarang Shirt (M)", "Snow", "Not An Item"]
+        found = market.fetch(names, opener, pause=0)
+        check("(M) name matched without the suffix",
+              found["Red Hwarang Shirt (M)"]["slug"], "red-hwarang-shirt")
+        check("no exact match = not found (Snow != Snow Bear Beanie)", found["Snow"], None)
+        check("User-Agent sent", calls[0][1], market.USER_AGENT)
+        t0 = datetime(2026, 12, 30, 9, 0)
+        check("saved: found, not found, errors", market.save(con, found, t0), (2, 2, 0))
+        check("due right after: none (4-hour cache)", market.due(con, names, t0), [])
+        check("due 3 h later: none", market.due(con, names, t0 + timedelta(hours=3)), [])
+        check("due 4 h later: all again",
+              len(market.due(con, names, t0 + timedelta(hours=4, minutes=1))), 4)
+        api["Dark Seraphim"] = [result("Dark Seraphim", 2_200_000, -10)]
+        market.save(con, market.fetch(["Dark Seraphim"], opener, pause=0),
+                    t0 + timedelta(hours=5))
+        rows = con.execute("SELECT COUNT(*) FROM prices WHERE name = 'Dark Seraphim'").fetchone()[0]
+        check("same day twice: one snapshot (updated)", rows, 1)
+        p = market.latest(con, t0 + timedelta(hours=5))["Dark Seraphim"]
+        check("latest is the newer one", (p["typical"], p["trend7d"]), (2_200_000, -10))
+        check("link kept", p["url"], "https://meso.watch/item/dark-seraphim")
+        check("not found remembered", market.not_found(con), {"Snow", "Not An Item"})
+
+        def broken(url, headers):
+            raise OSError("offline")
+        failed = market.fetch(["Jacket"], broken, pause=0)
+        check("offline: error, not stored", market.save(con, failed, t0), (0, 0, 1))
+        check("offline item is retried next time", market.due(con, ["Jacket"], t0), ["Jacket"])
+
+        print("Own price log and signals:")
+        check("1 day logged: no zone yet", market.signal(p)[0], "")
+        for d, typical in enumerate([1.0, 1.2, 1.4, 1.3, 1.1, 1.0, 1.6, 2.4]):   # day 0: 2.2m
+            day = t0 + timedelta(days=d + 1)
+            market.save(con, {"Dark Seraphim": result("Dark Seraphim", typical * 1e6, 3)}, day)
+        p = market.latest(con, t0 + timedelta(days=8))["Dark Seraphim"]
+        check("days in the log", len(p["history"]), 9)
+        check("at the top of its range: sell zone", market.signal(p)[0], "Sell zone")
+        market.save(con, {"Dark Seraphim": result("Dark Seraphim", 1.05e6, -20)},
+                    t0 + timedelta(days=9))
+        p = market.latest(con, t0 + timedelta(days=9))["Dark Seraphim"]
+        check("near the bottom: buy zone", market.signal(p)[0], "Buy zone")
+        check("trend words", market.trend_text({"trend7d": -22}), "-22% falling")
+        check("delete all removes every row", market.delete_all(con) > 0
+              and not market.latest(con), True)
+        con.close()
+
+    print("Database:")
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "old.db"
+        raw = sqlite3.connect(str(path))          # a database from before categories
+        raw.executescript("""CREATE TABLE items (id INTEGER PRIMARY KEY, tab TEXT NOT NULL,
+            name TEXT NOT NULL, icon TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'owned',
+            first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, price_paid REAL, acquired TEXT,
+            source TEXT, notes TEXT);
+            INSERT INTO items (tab, name, icon, first_seen, last_seen, price_paid, source)
+            VALUES ('Deco', 'Dark Seraphim', 'k1', '2026-12-29', '2026-12-29', 1500000, 'FM'),
+                   ('Deco', 'Dark Seraphim', 'k1', '2026-12-29', '2026-12-29', NULL, NULL);""")
+        raw.commit()
+        raw.close()
+        con = db.connect(path)
+        columns = {r["name"] for r in con.execute("PRAGMA table_info(items)")}
+        check("old database gains the new columns",
+              {"category", "tags", "sold_price", "sold_at", "game_id"} <= columns, True)
+        check("its items are kept", len(db.list_items(con)), 2)
+        check("set category on both", db.set_category(con, [1, 2], "flip"), 2)
+        check("setting it again changes nothing", db.set_category(con, [1, 2], "flip"), 0)
+        groups = db.owned_groups(con, "Deco")
+        check("copies with a category count as detailed", len(groups[("Dark Seraphim", "k1")]), 2)
+        db.update_item(con, 2, "price_paid", "1.2m")
+        check("price typed as 1.2m", db.list_items(con)[1]["price_paid"], 1_200_000)
+        db.mark_sold(con, 1, 2_100_000, "sold on FM")
+        item = {i["id"]: i for i in db.list_items(con, show_removed=True)}[1]
+        check("sold with price", (item["status"], item["sold_price"]), ("sold", 2_100_000))
+        events = [r["event"] for r in db.list_history(con)]
+        check("history has category edits and the sale", ("sold" in events,
+                                                          events.count("edited") >= 2), (True, True))
+        con.close()
+
+    print(f"\n{'ALL OK' if not problems else f'{problems} PROBLEM(S)'}")
+
+
+if __name__ == "__main__":
+    main()

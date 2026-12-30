@@ -6,6 +6,8 @@ Tables
   icons    slot picture -> name links learned from hovers, with the picture
   scans    one row per approved scan and tab
   history  added / removed / edited events
+  price_lookups  item name -> meso.watch slug, and when it was last looked up
+  prices   at most one price snapshot per item, source and day (see market.py)
 
 Removal rule (from the handoff): an item is only marked removed by a scan that
 covered the whole tab, and only if every occupied slot in that scan was
@@ -18,7 +20,10 @@ from datetime import datetime
 from pathlib import Path
 
 DB_FILE = Path(__file__).resolve().parent / "inventory.db"
-EDITABLE = ("price_paid", "acquired", "source", "notes")
+EDITABLE = ("price_paid", "acquired", "source", "notes", "tags")
+DETAIL_FIELDS = EDITABLE + ("category",)       # a copy with any of these set is "detailed"
+NEW_ITEM_COLUMNS = {"game_id": "INTEGER", "category": "TEXT", "tags": "TEXT",
+                    "sold_price": "REAL", "sold_at": "TEXT"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS items (
@@ -61,6 +66,27 @@ CREATE TABLE IF NOT EXISTS history (
     event TEXT NOT NULL,
     detail TEXT
 );
+CREATE TABLE IF NOT EXISTS price_lookups (
+    name TEXT NOT NULL,
+    source TEXT NOT NULL,
+    slug TEXT,
+    url TEXT,
+    checked_at TEXT NOT NULL,
+    PRIMARY KEY (name, source)
+);
+CREATE TABLE IF NOT EXISTS prices (
+    name TEXT NOT NULL,
+    source TEXT NOT NULL,
+    day TEXT NOT NULL,
+    at TEXT NOT NULL,
+    typical REAL,
+    low REAL,
+    high REAL,
+    trend7d REAL,
+    liquidity TEXT,
+    snapshot_at TEXT,
+    PRIMARY KEY (name, source, day)
+);
 """
 
 
@@ -73,9 +99,10 @@ def connect(path=DB_FILE):
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
     columns = {row["name"] for row in con.execute("PRAGMA table_info(items)")}
-    if "game_id" not in columns:                    # databases made before the name list
-        con.execute("ALTER TABLE items ADD COLUMN game_id INTEGER")
-        con.commit()
+    for column, kind in NEW_ITEM_COLUMNS.items():   # databases made by earlier versions
+        if column not in columns:
+            con.execute(f"ALTER TABLE items ADD COLUMN {column} {kind}")
+    con.commit()
     return con
 
 
@@ -108,10 +135,10 @@ def owned_groups(con, tab, status="owned"):
     untradeable), items with details last."""
     groups = {}
     rows = con.execute(
-        "SELECT id, name, icon, price_paid, acquired, source, notes FROM items "
+        f"SELECT id, name, icon, {', '.join(DETAIL_FIELDS)} FROM items "
         "WHERE tab = ? AND status = ? ORDER BY id DESC", (tab, status))
     for row in rows:
-        has_details = any(row[f] not in (None, "") for f in EDITABLE)
+        has_details = any(row[f] not in (None, "") for f in DETAIL_FIELDS)
         groups.setdefault((row["name"], row["icon"]), []).append((has_details, row["id"]))
     return {k: [i for _, i in sorted(v)] for k, v in groups.items()}
 
@@ -362,7 +389,8 @@ def update_item(con, item_id, field, value):
     if field not in EDITABLE:
         raise ValueError(f"{field} can't be edited")
     if field == "price_paid":
-        value = None if value in (None, "") else float(str(value).replace(",", ""))
+        import portfolio
+        value = portfolio.parse_mesos(None if value is None else str(value))   # "2.5m" ok
     old = con.execute(f"SELECT {field} FROM items WHERE id = ?", (item_id,)).fetchone()[0]
     if old == value:
         return
@@ -370,6 +398,32 @@ def update_item(con, item_id, field, value):
         con.execute(f"UPDATE items SET {field} = ? WHERE id = ?", (value, item_id))
         con.execute("INSERT INTO history (item_id, at, event, detail) VALUES (?, ?, 'edited', ?)",
                     (item_id, now_text(), f"{field}: {old!r} -> {value!r}"))
+
+
+def set_category(con, item_ids, category):
+    """Set (or clear, with None) the category of items. Returns how many changed."""
+    changed = 0
+    with con:
+        for item_id in item_ids:
+            old = con.execute("SELECT category FROM items WHERE id = ?", (item_id,)).fetchone()
+            if old is None or old[0] == category:
+                continue
+            con.execute("UPDATE items SET category = ? WHERE id = ?", (category, item_id))
+            con.execute("INSERT INTO history (item_id, at, event, detail) "
+                        "VALUES (?, ?, 'edited', ?)",
+                        (item_id, now_text(), f"category: {old[0]!r} -> {category!r}"))
+            changed += 1
+    return changed
+
+
+def mark_sold(con, item_id, price, reason):
+    """Sold, with the sale price (mesos, or None if not given) for realised profit."""
+    with con:
+        con.execute("UPDATE items SET status = 'sold', sold_price = ?, sold_at = ? WHERE id = ?",
+                    (price, now_text(), item_id))
+        detail = reason + (f" (sold for {price:,.0f})" if price is not None else "")
+        con.execute("INSERT INTO history (item_id, at, event, detail) VALUES (?, ?, 'sold', ?)",
+                    (item_id, now_text(), detail))
 
 
 def set_status(con, item_id, status, reason):
