@@ -53,6 +53,36 @@ Recommendation:
 - **Separately, email MeowDB for API permission.** A yes gives history from day one.
 - Look at mesos.watch only if NX items are covered and the price is worth it.
 
+## meso.watch public API: free, allowed, covers NX (Dec 30)
+Jason pasted meso.watch's Terms of Use (updated Dec 25, 2026). They replace the handoff's "no
+scraping / ask permission" note for **API use**.
+- **Allowed without asking:** personal tools, Discord bots, fan sites and AI assistants may use
+  `GET https://meso.watch/api/v1/search?q=…&locale=en` and `/api/v1/item/:slug`, or the MCP
+  server at `https://meso.watch/mcp`.
+  - No key needed: send a descriptive User-Agent.
+  - Data is **4-hour delayed aggregates**.
+  - Limit: **60 requests a minute per IP**.
+- **Rules:**
+  - Cache responses for 1–4 hours.
+  - Look items up on demand: no bulk crawling or mirroring.
+  - **Credit MesoWatch with a link to https://meso.watch/item/:slug wherever prices are shown.**
+- **Off limits:** live listings, seller names, raw sales, `/data/*`, and scraping the site's
+  pages.
+- **Needs written permission** (contact@meso.watch or u/MesoDotWatch): storing price data "piece
+  by piece over time", or building a database from it. So the app must **not** keep its own
+  long-term price history from meso.watch without their written OK.
+- **Checked Dec 30** (2 searches, UA "MapleInventory/0.1"):
+  - Dark Seraphim: typical 2.0m, low 1.6m, high 2.7m, trend7d −22%, liquidity high.
+  - Christmas Padded Jacket: typical 95k, low 78.7k, high 108k, trend7d 0%, liquidity high.
+  - Both are category "Cash Shop". **NX items are covered.**
+- **What this gives the app now, for free:**
+  - estimated value per item and per category;
+  - where the price sits in its low–high range;
+  - the 7-day trend and liquidity;
+  - first sell / hold / buy hints.
+- **Longer trends** (peaks across weeks, box lifecycle) need either meso.watch's written
+  permission to keep a daily snapshot of owned items, or a source whose terms allow storing.
+
 ## Other price sources (no bots, Dec 30)
 Price sites mostly run bot scanners or collect scans from players. We won't copy that. These
 sources stay within the rules:
