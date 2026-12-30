@@ -53,6 +53,23 @@ Recommendation:
 - **Separately, email MeowDB for API permission.** A yes gives history from day one.
 - Look at mesos.watch only if NX items are covered and the price is worth it.
 
+## Other price sources (no bots, Dec 30)
+Price sites mostly run bot scanners or collect scans from players. We won't copy that. These
+sources stay within the rules:
+1. **F9 screen read of the Free Market / Owl results you're already looking at.** One key press
+   reads one screen. It never pages through results or sends input, because that would make it
+   a bot.
+2. **Your own buys and sells**, logged when you mark an item sold or bought. These are the most
+   reliable prices: real trades, not asking prices.
+3. **Friends' reads, pooled.** If friends use the app, each person's F9 reads and sales go into
+   a shared file (for example, a private GitHub repo or CSV), with their consent. That's a small
+   group of players sharing what they see for themselves. Free.
+4. **MeowDB / meso.watch, with permission.** One email each; free if they say yes.
+5. **Typed prices** from trading chats or price threads. Typed only: scraping Discord breaks its
+   terms.
+6. **mesos.watch Tycoon API** (paid). Jason confirmed the API comes with the Tycoon plan. Still
+   to check: price, NX coverage, terms.
+
 ## Phase 1: Inventory health (no market data needed). Suggested next build.
 "Not losing value" is mostly about **seeing** where value sits idle or leaks:
 1. **Sort and group in the app:**
