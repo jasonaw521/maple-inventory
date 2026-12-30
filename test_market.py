@@ -87,7 +87,7 @@ def main():
            "first_seen": "2026-10-01 10:00:00"}
     check("2 copies, falling, no category, long held",
           portfolio.risk_flags({**old, "name": "Dark Seraphim"}, prices, 2, today),
-          ["2 copies", "falling -22%", "no category", "held 90 days"])
+          ["falling -22%", "no category", "held 90 days"])
     check("flip without price paid, no market price",
           portfolio.risk_flags({**old, "name": "Nope", "category": "flip"}, prices, 1, today),
           ["no market price", "price paid missing"])
@@ -236,8 +236,8 @@ def main():
     check("asking +44%, sells easily: Sell now",
           portfolio.action(owned, hot, 1, dec30)[0], "Sell now")
     calm = {"typical": 100_000, "premium": 3, "sales_30d": 900}
-    check("steady, 2 copies: Sell spare", portfolio.action(owned, calm, 2, dec30)[0],
-          "Sell spare")
+    check("steady, 2 copies: Hold (no Sell spare)", portfolio.action(owned, calm, 2, dec30)[0],
+          "Hold")
     check("steady, 1 copy: Hold", portfolio.action(owned, calm, 1, dec30)[0], "Hold")
     check("falling: Watch", portfolio.action(owned, {**calm, "premium": -20}, 1, dec30)[0],
           "Watch")

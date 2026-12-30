@@ -204,6 +204,23 @@ def item_series(con, name):
     return [(day, t, c) for day, (t, c) in sorted(days.items())]
 
 
+def recent_series(con, days=30, now=None):
+    """{name: [(day, price)]} over the last `days` days, oldest first, for the chart
+    column: the typical price (else the cheapest), mesos.watch preferred per day."""
+    from datetime import datetime, timedelta
+    since = ((now or datetime.now()) - timedelta(days=days)).strftime("%Y-%m-%d")
+    picked = {}
+    for r in con.execute("SELECT name, day, source, typical, cheapest FROM prices "
+                         "WHERE day >= ? ORDER BY day", (since,)):
+        value = r["typical"] if r["typical"] is not None else r["cheapest"]
+        if value is None:
+            continue
+        by_day = picked.setdefault(r["name"], {})
+        if r["source"] == "mesos.watch" or r["day"] not in by_day:
+            by_day[r["day"]] = value
+    return {name: sorted(by_day.items()) for name, by_day in picked.items()}
+
+
 # ---------- Selling ----------
 def undercut(price):
     """A list price just under `price`, rounded down to a tidy number."""

@@ -22,8 +22,8 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QSize, Qt, QTimer, QUrl
-from PySide6.QtGui import (QBrush, QColor, QDesktopServices, QFont, QImage, QKeySequence, QPixmap,
-                           QShortcut)
+from PySide6.QtGui import (QBrush, QColor, QDesktopServices, QFont, QImage, QKeySequence,
+                           QPainter, QPainterPath, QPen, QPixmap, QShortcut)
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QCompleter, QDialog, QDialogButtonBox,
     QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
@@ -48,19 +48,19 @@ import tooltip_reader as tr
 HERE = Path(__file__).resolve().parent
 LOG_FILE = HERE / "app.log"
 ITEM_COLUMNS = ["", "Name", "Tab", "Type", "Category", "Value", "Lowest ask", "List at",
-                "Supply", "Trend", "Action",
+                "Supply", "Trend", "Chart", "Action",
                 "Profit", "Price paid", "Days held", "Season", "Flags", "Status", "Date acquired",
                 "Source", "Tags", "Notes", "First seen", "Last seen", "In list"]
 COL = {name: i for i, name in enumerate(ITEM_COLUMNS)}
 EDIT_FIELDS = {COL["Price paid"]: "price_paid", COL["Date acquired"]: "acquired",
                COL["Source"]: "source", COL["Tags"]: "tags", COL["Notes"]: "notes"}
 GROUP_COLUMNS = ["", "Name", "Tab", "Type", "Category", "Count", "Value each", "Total value",
-                 "Lowest ask", "Trend", "Action", "Season", "Total paid", "Flags", "In list"]
+                 "Lowest ask", "Trend", "Chart", "Action", "Season", "Total paid", "Flags", "In list"]
 GCOL = {name: i for i, name in enumerate(GROUP_COLUMNS)}
 CATEGORY_FILTERS = ["All categories"] + list(portfolio.CATEGORIES.values()) + ["No category"]
 PRICE_REFRESH_MS = 15 * 60 * 1000       # mesos.watch: one batched call per 15 min at most;
                                         # meso.watch: each item at most every 4 h
-ACTION_COLOURS = {"Sell now": theme.GOOD, "Sell spare": theme.ACCENT, "Watch": theme.WARN,
+ACTION_COLOURS = {"Sell now": theme.GOOD, "Watch": theme.WARN,
                   "Sell zone": theme.GOOD, "Buy zone": theme.ACCENT}
 # Columns hidden until switched on in the Columns menu (the choice is saved in settings).
 HIDDEN_BY_DEFAULT = {
@@ -412,6 +412,69 @@ def trend_item(price):
     return cell
 
 
+SPARK_SIZE = (96, 26)
+SPARK_COLOUR = charts.SERIES[0]
+
+
+def sparkline_pixmap(values):
+    """A small line of the prices (oldest left), with a dot on the latest. No axes:
+    the exact numbers are in the cell's tooltip."""
+    w, h = SPARK_SIZE
+    ratio = 2.0                                           # drawn at 2x, sharp on high-DPI
+    pixmap = QPixmap(int(w * ratio), int(h * ratio))
+    pixmap.setDevicePixelRatio(ratio)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing)
+    low, high = min(values), max(values)
+    pad = 4
+
+    def point(i, v):
+        x = pad + (w - 2 * pad) * (i / (len(values) - 1) if len(values) > 1 else 1)
+        y = h / 2 if high == low else pad + (h - 2 * pad) * (high - v) / (high - low)
+        return x, y
+
+    if len(values) > 1:
+        path = QPainterPath()
+        path.moveTo(*point(0, values[0]))
+        for i, v in enumerate(values[1:], 1):
+            path.lineTo(*point(i, v))
+        pen = QPen(QColor(SPARK_COLOUR), 1.5)
+        pen.setCapStyle(Qt.RoundCap)
+        pen.setJoinStyle(Qt.RoundJoin)
+        painter.setPen(pen)
+        painter.drawPath(path)
+    x, y = point(len(values) - 1, values[-1])
+    painter.setPen(QPen(QColor(theme.PANEL), 1.5))   # ring in the table colour
+    painter.setBrush(QColor(SPARK_COLOUR))
+    painter.drawEllipse(x - 3, y - 3, 6, 6)
+    painter.end()
+    return pixmap
+
+
+def sparkline_item(series):
+    """The Chart cell: the item's price over the logged days (sorts by the change
+    from the first day to the last). series: [(day, price)], oldest first."""
+    cell = NumberCell("")
+    cell.setFlags(cell.flags() & ~Qt.ItemIsEditable)
+    if not series:
+        return cell
+    values = [v for _, v in series]
+    cell.setData(Qt.DecorationRole, sparkline_pixmap(values))
+    first, last = values[0], values[-1]
+    lines = [f"{len(values)} day(s) logged, {series[0][0]} to {series[-1][0]}",
+             f"Now {last:,.0f}  (low {min(values):,.0f}, high {max(values):,.0f})"]
+    if len(values) > 1 and first:
+        change = (last / first - 1) * 100
+        cell.setData(SORT_ROLE, change)
+        lines.insert(1, f"{change:+.0f}% since {series[0][0]} ({first:,.0f})")
+    else:
+        lines.append("The line grows as prices are logged, one point a day.")
+    lines.append("Typical price per day from your own log (mesos.watch preferred).")
+    cell.setToolTip("\n".join(lines))
+    return cell
+
+
 def flags_item(flags):
     cell = text_item(", ".join(flags))
     if flags:
@@ -456,6 +519,7 @@ def refresh_items(state):
     prices = state.get("prices", {})
     items = filtered_items(state)
     copies = portfolio.copies_by_name(db.list_items(state["con"]))
+    series = tracker.recent_series(state["con"])
     table = widgets["items"]
     state["loading"] = True
     table.setSortingEnabled(False)
@@ -497,6 +561,7 @@ def refresh_items(state):
                           price_item(price, None if each is None else each * len(g["ids"])))
             table.setItem(r, GCOL["Lowest ask"], number_item((price or {}).get("cheapest")))
             table.setItem(r, GCOL["Trend"], trend_item(price))
+            table.setItem(r, GCOL["Chart"], sparkline_item(series.get(name)))
             table.setItem(r, GCOL["Action"], action_item(*item_action(
                 g["first"], price, copies.get(name, 1))))
             table.setItem(r, GCOL["Season"], season_item(g["first"]))
@@ -528,6 +593,7 @@ def refresh_items(state):
                 "Category": category_item(i["category"], portfolio.suggest_category(i)),
                 "Value": price_item(price, portfolio.value(i, prices)),
                 "Trend": trend_item(price),
+                "Chart": sparkline_item(series.get(i["name"])),
                 "Profit": number_item(amount, kind or None),
                 "Price paid": editable_number(number_item(i["price_paid"])),
                 "Days held": number_item(portfolio.days_held(i)),
@@ -2005,8 +2071,8 @@ def build_window(state):
         button.setToolTip(tip)
         return button
 
-    w["risk_only"] = toggle("\u26a0 At risk", "Owned items that may be losing value: extra "
-                            "copies, falling prices, no market price, no category, price paid "
+    w["risk_only"] = toggle("\u26a0 At risk", "Owned items that may be losing value: "
+                            "falling prices, no market price, no category, price paid "
                             "missing, held a long time. The Flags column says why.")
     w["grouped"] = toggle("Group by name", "One row per item name, with counts and totals")
     w["show_removed"] = toggle("Show removed", "Also show removed, sold, stamped and "
@@ -2130,7 +2196,7 @@ def build_window(state):
         "min. MesoWatch's free API adds the 7-day trend and item links (each item at most every "
         "4 h). Only items you own; one snapshot a day is kept on this PC as your own price log "
         "(never shared). <b>Action</b>: <i>Sell now</i> (asking well above usual, or its season "
-        "is ending, and it sells easily), <i>Sell spare</i> (extra copies), <i>Watch</i> "
+        "is ending, and it sells easily), <i>Watch</i> "
         "(falling), <i>Hold</i>; after 7 logged days, <i>Sell / Buy zone</i>. Hover a cell for "
         "the reasons. <b>Listings</b> shows the current Free Market listings for one item. "
         "<b>Season</b> is guessed from the name (italic); type a season or 'no season' in Tags "

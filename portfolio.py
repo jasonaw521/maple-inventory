@@ -87,14 +87,13 @@ def days_held(item, today=None):
 
 def risk_flags(item, prices, copies, today=None):
     """Why an owned item may be losing value (list of short reasons, most
-    important first). copies: how many owned items share its name."""
+    important first). copies: how many owned items share its name (no longer a
+    risk by itself since Dec 30: several copies are normal when swing trading)."""
     flags = []
     category = category_of(item)
     if category == "keep":
         return flags
     price = prices.get(item["name"])
-    if copies > 1:
-        flags.append(f"{copies} copies")
     move = momentum(price)
     if move is not None and move <= FALLING_TREND:
         flags.append(f"falling {move:+.0f}%")
@@ -189,7 +188,7 @@ def season_ending(season, today=None):
     return best
 
 
-# ---------- Action (sell now / spare / watch / hold) ----------
+# ---------- Action (sell now / watch / hold) ----------
 HOT_MOVE = 25            # % above usual (premium or 7-day trend) that counts as hot
 LIQUID_SALES = 30        # 30-day sales that count as easy to sell (mesos.watch)
 
@@ -204,7 +203,9 @@ def liquid(price):
 
 def action(item, price, copies, today=None):
     """(label, reason) for an owned item, from today's data (works before the own
-    log has 7 days). Labels: Sell now, Sell spare, Watch, Hold, Keep, ""."""
+    log has 7 days). Labels: Sell now, Watch, Hold, Keep, "".
+    Several copies are not a reason to sell (Jason, Dec 30: holding several copies is
+    normal when swing trading), so there is no "Sell spare"."""
     if item.get("status") != "owned":
         return "", ""
     if category_of(item) == "keep":
@@ -230,8 +231,6 @@ def action(item, price, copies, today=None):
     hot = move is not None and move >= HOT_MOVE
     if easy and (hot or ending is not None):
         return "Sell now", "; ".join(reasons)
-    if easy and copies > 1:
-        return "Sell spare", "; ".join(reasons)
     if move is not None and move <= FALLING_TREND:
         return "Watch", "; ".join(reasons + ["falling: sell soon or wait for a rebound"])
     if not easy:

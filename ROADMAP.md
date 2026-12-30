@@ -102,6 +102,12 @@ $0 for everything above except the optional code signing (~$10/month or more).
     against the direction the scrollbar moved. This is a likely cause of the duplicates too.
   - **Live-tested Dec 30 evening: works.** Long-tab scroll scan saved exactly the hovered items.
 
+- **Chart column + suggestions (Dec 30, late).** Items and grouped views get a "Chart" column:
+  a small line of the price over the last 30 logged days (own log, mesos.watch preferred per
+  day; sorts by the change, numbers in the tooltip). It shows one dot until more days are
+  logged; Cozy's 30-day history can fill it at once when the key comes. "Sell spare" is gone,
+  and so is the "N copies" risk flag: holding several copies is normal when swing trading.
+
 ## Plan v2 (decided Dec 30, evening)
 Re-scoped after Snail Street (snailstreet.finance) launched: it beats this app on forecasts
 and crowd-sourced data, but its screen reader is weaker (the user's judgment). This app leans
@@ -119,6 +125,11 @@ Order:
    charted on the Value tab.
 4. **Sell list:** one screen of what to put in the shop today (Sell now / Sell spare), with
    List at prices and supply; tick items as they sell to mark them sold with the price.
+
+Later, once there's enough history: **suggestions by model, not fixed rules.** Fit the
+Action labels on the logged price history (own log plus Cozy's), and feed in Nexon news
+(patch notes, event and cash-shop announcements, typed or pasted by the user) as model
+inputs. Until then the rules in `portfolio.action` stay simple and explainable.
 
 Parked until there's a reason: Owl / FM shop reading (only if typing spot checks becomes the
 bottleneck), robustness for other screen setups and edge-flipped tooltips (matters for
