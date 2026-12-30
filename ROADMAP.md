@@ -86,10 +86,31 @@ $0 for everything above except the optional code signing (~$10/month or more).
     "● Sell now" in colour (Hold / Keep in grey).
   - Not checked live yet: rendered offscreen only.
 
+## Plan v2 (decided Dec 30, evening)
+Re-scoped after Snail Street (snailstreet.finance) launched: it beats this app on forecasts
+and crowd-sourced data, but its screen reader is weaker (the user's judgment). This app leans
+into **managing and selling one's own inventory**: a reliable scan, live mesos.watch data and
+private local data. Not "predicting the market".
+
+Order:
+1. **Live test** what's built but untried in game: long-tab scroll fix, UI refresh,
+   mesos.watch features with the token saved, sorting mid-scan.
+2. **Spot-check dialog** (SOURCE-COMPARE-PLAN.md step 2): type the lowest FM price seen;
+   both sources are snapshotted at that moment. Starts the source comparison before the Cozy
+   key arrives, and tracks whether "Sell now" was right for the January mesos.watch decision.
+3. **Mesos and net worth:** read the mesos number at the bottom of the inventory window
+   during each scan (needs a digit reader for that box). Net worth = mesos + item value,
+   charted on the Value tab.
+4. **Sell list:** one screen of what to put in the shop today (Sell now / Sell spare), with
+   List at prices and supply; tick items as they sell to mark them sold with the price.
+
+Parked until there's a reason: Owl / FM shop reading (only if typing spot checks becomes the
+bottleneck), robustness for other screen setups and edge-flipped tooltips (matters for
+friends), packaging, CSV export (trivial, any time). Cozy Markets source: when the key comes.
+
 ## Next Session Start Here
-0. Done Dec 29: private repo https://github.com/jasonaw521/maple-inventory (branch `main`,
-   gh logged in as jasonaw521, HTTPS + gh credential helper). Commit and push after each change.
-1. Next: (b) the robustness pass (edge-flipped tooltips is low priority to Jason, screen check), then
-   (c) packaging.
-2. Before building the edge-flip handling, record a few hovers with the inventory near the right and
-   bottom screen edges (the recorder or a scan saves them to recordings\misses\).
+- Repo is public (Dec 30), commits use the GitHub noreply address. Commit and push after
+  each change.
+- Follow "Plan v2" above: step 1 (live test) first, then build steps 2-4 in order.
+- Cozy Markets key: applied Dec 30. When it arrives, the user pastes the rules and API docs
+  (the site refuses automated reading), then build per SOURCE-COMPARE-PLAN.md.
