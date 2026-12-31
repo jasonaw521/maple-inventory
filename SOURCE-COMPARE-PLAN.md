@@ -106,3 +106,17 @@ FM.
   reading, so it can't be fetched), enter the key in the app yourself, then build steps 1–4.
 - Meanwhile spot checks could start with mesos.watch alone (step 2 doesn't need Cozy), so
   there's a head start on data when the key comes.
+
+
+## Update Dec 31: Cozy facts from the API docs (pasted by the user)
+- Endpoints (Windia by default, `?world=zenith` for Zenith): `/usual-prices` (every item:
+  usual, basis "listed" or "sold", window day / 3d / week, this week's listings and sales,
+  game_id for matching), `/items/{id}` (adds change_7d, low_7d / high_7d, 30 daily usual
+  prices), `/trends` (group indexes, movers, most traded), `/scammers`.
+- New files every 6 hours (00:00, 06:00, 12:00, 18:00 UTC); ETag / 304; 60 requests a minute
+  per endpoint. No live listings, so freshness favours mesos.watch; Cozy's strengths are its
+  30-day history, weekly sales and coverage.
+- Rules: credit appreciated, key private, go easy, don't resell or share the data set, don't
+  claim to be Cozy, prices are estimates.
+- Built: the Cozy source and column (see ROADMAP "Done Dec 31"). Next for the comparison:
+  the spot-check dialog (step 2) snapshots mesos.watch and Cozy together.

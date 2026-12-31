@@ -24,3 +24,7 @@ dist/
 
 # API token (encrypted, but personal)
 mesos_token.bin
+cozy_key.bin
+
+# Local copy of the Cozy Markets data (its rules: don't share or resell the data set)
+cozy_cache.json

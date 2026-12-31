@@ -14,6 +14,7 @@ a table cell that sorts by number).
 """
 
 import ctypes
+import json
 import sys
 import threading
 import traceback
@@ -38,6 +39,7 @@ import marker
 import overlay
 import portfolio
 import charts
+import cozy
 import secret_store
 import tracker
 import scanner
@@ -47,14 +49,15 @@ import tooltip_reader as tr
 
 HERE = Path(__file__).resolve().parent
 LOG_FILE = HERE / "app.log"
-ITEM_COLUMNS = ["", "Name", "Tab", "Type", "Category", "Value", "Lowest ask", "List at",
+ITEM_COLUMNS = ["", "Name", "Tab", "Type", "Category", "Value", "Cozy", "Lowest ask", "List at",
                 "Supply", "Trend", "Chart", "Action",
                 "Profit", "Price paid", "Days held", "Season", "Flags", "Status", "Date acquired",
                 "Source", "Tags", "Notes", "First seen", "Last seen", "In list"]
 COL = {name: i for i, name in enumerate(ITEM_COLUMNS)}
 EDIT_FIELDS = {COL["Price paid"]: "price_paid", COL["Date acquired"]: "acquired",
                COL["Source"]: "source", COL["Tags"]: "tags", COL["Notes"]: "notes"}
-GROUP_COLUMNS = ["", "Name", "Tab", "Type", "Category", "Count", "Value each", "Total value",
+GROUP_COLUMNS = ["", "Name", "Tab", "Type", "Category", "Count", "Value each", "Cozy",
+                 "Total value",
                  "Lowest ask", "Trend", "Chart", "Action", "Season", "Total paid", "Flags", "In list"]
 GCOL = {name: i for i, name in enumerate(GROUP_COLUMNS)}
 CATEGORY_FILTERS = ["All categories"] + list(portfolio.CATEGORIES.values()) + ["No category"]
@@ -154,7 +157,7 @@ def stat_card(label, colour=None):
     return card, value, note
 
 
-NUMERIC_HEADERS = {"Value", "Lowest ask", "List at", "Profit", "Price paid", "Days held", "Count",
+NUMERIC_HEADERS = {"Value", "Cozy", "Lowest ask", "List at", "Profit", "Price paid", "Days held", "Count",
                    "Value each", "Total value", "Total paid", "Trend", "Qty", "Target", "Typical",
                    "Cheapest", "Price", "Chance", "Cost", "Each", "Market value", "Change",
                    "Items", "Priced", "vs typical", "Sales 30d", "Adds to value"}
@@ -457,7 +460,45 @@ def sparkline_pixmap(values):
     return pixmap
 
 
-def sparkline_item(series):
+def cozy_item(row, cache):
+    """Cozy column: Cozy Markets' usual price (double-click opens its page)."""
+    cell = number_item((row or {}).get("usual"))
+    if not row or row.get("usual") is None:
+        cell.setToolTip("Not in Cozy Markets' prices (or no Cozy key saved).")
+        return cell
+    basis = "listed for" if row.get("basis") == "listed" else "sold for"
+    window = {"day": "the last day", "3d": "the last 3 days", "week": "the last week"}.get(
+        row.get("window"), row.get("window") or "?")
+    lines = [f"{cozy.CREDIT}: usual {row['usual']:,.0f} (the middle of what it {basis} over "
+             f"{window})", f"This week: {row.get('sales') or 0:,} sales, "
+             f"{row.get('listings') or 0:,} listings"]
+    entry = (cache.get("history") or {}).get(str(row.get("item_id"))) or {}
+    if entry.get("change_7d") is not None:
+        lines.append(f"{entry['change_7d'] * 100:+.0f}% in 7 days (low "
+                     f"{entry.get('low_7d') or 0:,.0f}, high {entry.get('high_7d') or 0:,.0f})")
+    status = cozy.status_text(cache)
+    if status:
+        lines.append(f"Cozy {status}")
+    if row.get("url"):
+        lines.append(f"Double-click to open {row['url']}")
+        cell.setData(Qt.UserRole + 2, row["url"])
+    cell.setToolTip("\n".join(lines))
+    return cell
+
+
+def item_series(state, name, cozy_row):
+    """(series, source text) for the Chart column: Cozy's 30 days of usual prices
+    when it has them, else the app's own daily log."""
+    if cozy_row:
+        points = cozy.series(state.get("cozy") or {}, cozy_row.get("item_id"))
+        if len(points) >= 2:
+            return points, "Cozy Markets usual price per day (its 30-day history)."
+    return (state.get("series") or {}).get(name), ("Typical price per day from your own log "
+                                                   "(mesos.watch preferred).")
+
+
+def sparkline_item(series, source="Typical price per day from your own log (mesos.watch "
+                                  "preferred)."):
     """The Chart cell: the item's price over the logged days (sorts by the change
     from the first day to the last). series: [(day, price)], oldest first."""
     cell = NumberCell("")
@@ -475,7 +516,7 @@ def sparkline_item(series):
         lines.insert(1, f"{change:+.0f}% since {series[0][0]} ({first:,.0f})")
     else:
         lines.append("The line grows as prices are logged, one point a day.")
-    lines.append("Typical price per day from your own log (mesos.watch preferred).")
+    lines.append(source)
     cell.setToolTip("\n".join(lines))
     return cell
 
@@ -524,7 +565,9 @@ def refresh_items(state):
     prices = state.get("prices", {})
     items = filtered_items(state)
     copies = portfolio.copies_by_name(db.list_items(state["con"]))
-    series = tracker.recent_series(state["con"])
+    state["series"] = tracker.recent_series(state["con"])
+    cache = state.get("cozy") or {}
+    cozy_rows = cozy.match(cache, {i["name"]: i["game_id"] for i in items})
     table = widgets["items"]
     state["loading"] = True
     table.setSortingEnabled(False)
@@ -566,7 +609,9 @@ def refresh_items(state):
                           price_item(price, None if each is None else each * len(g["ids"])))
             table.setItem(r, GCOL["Lowest ask"], number_item((price or {}).get("cheapest")))
             table.setItem(r, GCOL["Trend"], trend_item(price))
-            table.setItem(r, GCOL["Chart"], sparkline_item(series.get(name)))
+            table.setItem(r, GCOL["Chart"], sparkline_item(*item_series(state, name,
+                                                                        cozy_rows.get(name))))
+            table.setItem(r, GCOL["Cozy"], cozy_item(cozy_rows.get(name), cache))
             table.setItem(r, GCOL["Action"], action_item(*item_action(
                 g["first"], price, copies.get(name, 1))))
             table.setItem(r, GCOL["Season"], season_item(g["first"]))
@@ -598,7 +643,9 @@ def refresh_items(state):
                 "Category": category_item(i["category"], portfolio.suggest_category(i)),
                 "Value": price_item(price, portfolio.value(i, prices)),
                 "Trend": trend_item(price),
-                "Chart": sparkline_item(series.get(i["name"])),
+                "Chart": sparkline_item(*item_series(state, i["name"],
+                                                     cozy_rows.get(i["name"]))),
+                "Cozy": cozy_item(cozy_rows.get(i["name"]), cache),
                 "Profit": number_item(amount, kind or None),
                 "Price paid": editable_number(number_item(i["price_paid"])),
                 "Days held": number_item(portfolio.days_held(i)),
@@ -634,6 +681,35 @@ def refresh_items(state):
                               f"Saved automatically in {db.DB_FILE.name}; kept between runs.")
     widgets["totals"].setText(totals_text(state))
     update_chips(state)
+    update_price_times(state)
+
+
+def update_price_times(state):
+    """'Prices updated 3 min ago' by the Update prices button, each source in the tooltip."""
+    label = state["widgets"].get("price_times")
+    if label is None:
+        return
+    now = datetime.now()
+    times = market.last_checked(state["con"])
+    lines = []
+    for source, name in ((market.MESOS, "mesos.watch"), (market.MESOWATCH, "MesoWatch")):
+        if source in times:
+            lines.append(f"{name}: checked {times[source]:%b %d %H:%M} "
+                         f"({cozy.ago(now - times[source])})")
+    cache = state.get("cozy") or {}
+    fetched = cozy.parse_time((cache.get("usual") or {}).get("fetched_at"))
+    if fetched:
+        lines.append(f"Cozy Markets: checked {fetched.astimezone():%b %d %H:%M} "
+                     f"({cozy.ago(cozy.utc_now() - fetched)}); {cozy.status_text(cache)}")
+    if not times and not fetched:
+        label.setText("Prices not updated yet")
+        label.setToolTip("Press Update prices, or wait for the automatic refresh.")
+        return
+    newest = max(list(times.values()) + ([fetched.astimezone().replace(tzinfo=None)]
+                                         if fetched else []))
+    label.setText(f"Prices updated {cozy.ago(now - newest)}")
+    label.setToolTip("\n".join(lines) + "\nmesos.watch is asked at most every "
+                     f"{market.MESOS_CACHE_MINUTES} min; Cozy makes new prices every 6 hours.")
 
 
 def totals_text(state):
@@ -761,7 +837,9 @@ def start_prices_refresh(state, by_hand=False):
         ids = {n: gid for n, gid in wanted.items() if gid and n in due}
     use_free = settings.get("mesowatch_on", True) or not token
     free = market.due(state["con"], names) if use_free else []
-    if not ids and not free:
+    cozy_key, cache = state.get("cozy_key"), state.get("cozy") or {}
+    cozy_wanted = cozy_work(cache, wanted) if cozy_key else None
+    if not ids and not free and not cozy_wanted:
         if by_hand:
             set_status_text(state, "Prices are up to date (mesos.watch at most every "
                                    f"{market.MESOS_CACHE_MINUTES} min, MesoWatch every "
@@ -776,15 +854,39 @@ def start_prices_refresh(state, by_hand=False):
             report["mesos"] = market.fetch_mesos(ids, token, stop=lambda: state.get("closing"))
         if free:
             report["free"] = market.fetch(free, stop=lambda: state.get("closing"))
+        if cozy_wanted:
+            copy = json.loads(json.dumps(cache))           # the UI keeps reading the old one
+            report["cozy"] = (copy, cozy.refresh(cozy_key, copy, wanted,
+                                                 stop=lambda: state.get("closing")))
         state["prices_report"] = report
 
     state["prices_thread"] = threading.Thread(target=work, daemon=True)
     state["prices_thread"].start()
 
 
+def cozy_work(cache, wanted):
+    """True if Cozy has something due: a new usual-prices or scammer file, or the
+    daily history of an owned item."""
+    if cozy.due(cache.get("usual")) or cozy.due(cache.get("scammers")):
+        return True
+    return any(cozy.history_due(cache, row.get("item_id"))
+               for row in cozy.match(cache, wanted).values() if row.get("item_id"))
+
+
 def finish_prices_refresh(state):
     report, state["prices_report"] = state["prices_report"], None
     parts, failed = [], []
+    if "cozy" in report:
+        cache, result = report["cozy"]
+        state["cozy"] = cache
+        try:
+            cozy.save_cache(cache)
+        except OSError as error:
+            log_error(f"cozy: could not save the local copy: {error}")
+        words = {"new": "new prices", "same": "no change", "skipped": "up to date"}
+        parts.append(f"Cozy {words.get(result['usual'], 'not reached')}"
+                     + (f", {result['histories']} histories" if result["histories"] else ""))
+        failed += result["errors"]
     if "mesos" in report:
         found, left = report["mesos"]
         have, missing, errors = market.save(state["con"], found, source=market.MESOS)
@@ -809,6 +911,8 @@ def finish_prices_refresh(state):
     text = "Prices: " + "; ".join(parts)
     add_event(state, text)
     set_status_text(state, text + ("." if not failed else f". Failed: {failed[0][:80]}"))
+    if state["widgets"].get("cozy_status") is not None:
+        state["widgets"]["cozy_status"].setText(cozy_status_text(state))
     refresh_items(state)
     refresh_market_tabs(state)
     announce_deals(state)
@@ -1347,6 +1451,45 @@ def save_token(state):
     start_prices_refresh(state, by_hand=True)
 
 
+def cozy_status_text(state):
+    link = f"<a href='{cozy.SITE}' style='color:{theme.MUTED}'>{cozy.CREDIT}</a>"
+    if not state.get("cozy_key"):
+        return f"{link}: no key saved."
+    status = cozy.status_text(state.get("cozy") or {})
+    return f"{link}: key saved (encrypted)" + (f", {status}." if status else ".")
+
+
+def save_cozy_key(state):
+    w = state["widgets"]
+    key = w["cozy_key"].text().strip()
+    if not key:
+        return
+    ok, info = cozy.check_key(key)
+    if not ok:
+        QMessageBox.warning(state["window"], "Key not accepted", f"Cozy Markets: {info}")
+        return
+    secret_store.save_token(key, secret_store.COZY_FILE)
+    state["cozy_key"] = key
+    w["cozy_key"].clear()
+    w["cozy_status"].setText(cozy_status_text(state))
+    set_status_text(state, "Cozy Markets key saved (encrypted). Looking up prices...")
+    start_prices_refresh(state, by_hand=True)
+
+
+def remove_cozy_key(state):
+    answer = QMessageBox.question(state["window"], "Remove key",
+                                  "Remove the saved Cozy Markets key from this PC? (The local "
+                                  "copy of its prices is deleted too.)",
+                                  QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+    if answer != QMessageBox.Yes:
+        return
+    secret_store.forget_token(secret_store.COZY_FILE)
+    cozy.CACHE_FILE.unlink(missing_ok=True)
+    state["cozy_key"], state["cozy"] = None, {}
+    state["widgets"]["cozy_status"].setText(cozy_status_text(state))
+    refresh_items(state)
+
+
 def remove_token(state):
     answer = QMessageBox.question(state["window"], "Remove token",
                                   "Remove the saved mesos.watch token from this PC?",
@@ -1414,6 +1557,17 @@ def show_listings(state, item=None):
                   text_item(row["title"]), text_item(row["owner"]),
                   text_item("" if hours is None else f"{hours:.0f} h ago" if hours >= 1
                             else f"{hours * 60:.0f} min ago")]
+        flagged = cozy.scammer(state.get("cozy") or {}, row.get("owner"))
+        if flagged:
+            colour = theme.BAD if flagged.get("level") == "scam" else theme.WARN
+            values[4].setText(f"\u26a0 {row['owner']}")
+            values[4].setToolTip(
+                f"On Cozy Markets' scammer list ({flagged.get('level')}): "
+                f"{flagged.get('evidence') or 'misleading listings'}. Caught "
+                + ("on a shop their scanners read in game" if flagged.get("source") == "scan"
+                   else "on listings typed in by hand (the name may not be the real seller)")
+                + f"; {flagged.get('reports') or 0} report(s) in 30 days.")
+            values[4].setForeground(QBrush(QColor(colour)))
         for c, cell in enumerate(values):
             table.setItem(r, c, cell)
             if r == high.get("under"):
@@ -2138,7 +2292,9 @@ def build_window(state):
     w["totals"].setTextFormat(Qt.RichText)
     w["totals"].setWordWrap(True)
     actions.addWidget(w["totals"], 1)
-    for widget in (category, listings_button, sold, more, prices_button):
+    w["price_times"] = QLabel("Prices not updated yet")
+    w["price_times"].setObjectName("muted")
+    for widget in (category, listings_button, sold, more, w["price_times"], prices_button):
         actions.addWidget(widget)
     inv_layout.addLayout(bar)
     inv_layout.addLayout(actions)
@@ -2159,8 +2315,12 @@ def build_window(state):
                     f"{market.CREDIT}</a>")
     credit.setOpenExternalLinks(True)
     credit.setObjectName("muted")
+    cozy_credit = QLabel(f"<a href='{cozy.SITE}' style='color:{theme.MUTED}'>{cozy.CREDIT}</a>")
+    cozy_credit.setOpenExternalLinks(True)
+    cozy_credit.setObjectName("muted")
     footer = QHBoxLayout()
     footer.addWidget(w["counts"], 1)
+    footer.addWidget(cozy_credit)
     footer.addWidget(credit)
     inv_layout.addLayout(footer)
     tabs.addTab(inventory, "Inventory")
@@ -2296,6 +2456,23 @@ def build_window(state):
     save_button.clicked.connect(lambda: save_token(state))
     w["token"].returnPressed.connect(lambda: save_token(state))
     remove_button.clicked.connect(lambda: remove_token(state))
+    cozy_row = QHBoxLayout()
+    w["cozy_key"] = QLineEdit()
+    w["cozy_key"].setEchoMode(QLineEdit.Password)
+    w["cozy_key"].setPlaceholderText("Cozy Markets API key (cozy_...)")
+    cozy_save = QPushButton("Save key")
+    cozy_remove = QPushButton("Remove")
+    cozy_row.addWidget(w["cozy_key"], 1)
+    cozy_row.addWidget(cozy_save)
+    cozy_row.addWidget(cozy_remove)
+    options_layout.addLayout(cozy_row, 7, 0, 1, 2)
+    w["cozy_status"] = QLabel(cozy_status_text(state))
+    w["cozy_status"].setObjectName("muted")
+    w["cozy_status"].setOpenExternalLinks(True)
+    options_layout.addWidget(w["cozy_status"], 8, 0, 1, 2)
+    cozy_save.clicked.connect(lambda: save_cozy_key(state))
+    w["cozy_key"].returnPressed.connect(lambda: save_cozy_key(state))
+    cozy_remove.clicked.connect(lambda: remove_cozy_key(state))
     help_layout.addWidget(options)
     help_layout.addStretch(1)
     help_page.setObjectName("page")
@@ -2360,7 +2537,9 @@ def main():
              "screen": open_screen(), "live": scanner.new_live(), "widgets": {},
              "loading": False, "busy": False, "hover_counts": {},
              "names": item_names.load_names(), "names_report": None, "settings": settings,
-             "prices_report": None, "token": secret_store.load_token()}
+             "prices_report": None, "token": secret_store.load_token(),
+             "cozy_key": secret_store.load_token(secret_store.COZY_FILE),
+             "cozy": cozy.load_cache()}
     state["live"]["beeps"] = settings.get("beeps", True)
     state["live"]["volume"] = settings.get("volume", 70)
     state["overlay"] = overlay.build(settings)
@@ -2374,6 +2553,10 @@ def main():
         prices_timer.timeout.connect(lambda: start_prices_refresh(state))
         prices_timer.start(PRICE_REFRESH_MS)
         state["prices_timer"] = prices_timer
+    clock = QTimer()                              # keeps "Prices updated N min ago" current
+    clock.timeout.connect(lambda: update_price_times(state))
+    clock.start(60_000)
+    state["clock_timer"] = clock
     if not is_admin():
         set_status_text(state, "Not running as admin: F8 won't reach the app while the game "
                                "is in front. Restart with start_app.bat and approve.")

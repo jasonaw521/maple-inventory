@@ -1,5 +1,5 @@
 """
-Keeps the mesos.watch API token encrypted with Windows DPAPI (CryptProtectData,
+Keeps the mesos.watch API token (and the Cozy Markets key) encrypted with Windows DPAPI (CryptProtectData,
 tied to the Windows user), in mesos_token.bin next to the app. The file is in
 .gitignore and useless on another account or PC. The token is never logged.
 Functions only.
@@ -10,6 +10,7 @@ import ctypes.wintypes as wt
 from pathlib import Path
 
 TOKEN_FILE = Path(__file__).resolve().parent / "mesos_token.bin"
+COZY_FILE = Path(__file__).resolve().parent / "cozy_key.bin"     # Cozy Markets key, same way
 ENTROPY = b"maple-inventory mesos.watch token"
 
 

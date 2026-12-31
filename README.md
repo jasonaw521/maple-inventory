@@ -16,8 +16,10 @@ There is no public website and the app is not distributed.
 ## Credits
 
 - **Prices from [Cozy Markets](https://cozy.markets).** Free Market prices through the
-  Cozy Markets Data API. The key application is pending; this integration will be
-  built only if the key is approved, and it will follow Cozy Markets' rules.
+  Cozy Markets Data API (usual prices, 30-day histories, scammer list), with the user's own
+  key, following Cozy Markets' usage rules: the key stays private (encrypted on the user's
+  PC), files are fetched only when Cozy makes new ones (every 6 hours), and the local copy
+  is for this app only, never shared or resold.
 - Prices from [mesos.watch](https://mesos.watch), through its API on a paid plan.
 - Prices and trends from [MesoWatch](https://meso.watch), through its free public API,
   used under its terms. Each price links to its MesoWatch item page.

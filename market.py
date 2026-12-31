@@ -287,6 +287,18 @@ def latest(con, now=None):
     return prices
 
 
+def last_checked(con):
+    """{source: datetime of the newest lookup} (local time), for "prices updated"."""
+    times = {}
+    for source, at in con.execute("SELECT source, MAX(checked_at) FROM price_lookups "
+                                  "GROUP BY source"):
+        try:
+            times[source] = datetime.strptime(at, TIME_FORMAT)
+        except (TypeError, ValueError):
+            pass
+    return times
+
+
 def not_found(con, source=MESOWATCH):
     """Names looked up that the source doesn't have."""
     return {row[0] for row in con.execute(

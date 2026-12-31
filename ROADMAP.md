@@ -118,6 +118,20 @@ $0 for everything above except the optional code signing (~$10/month or more).
   cheaper listings sell before yours, with the wait at the 30-day sales pace. It warns in
   amber when the item's season ends within 2 weeks or it has few sales.
 
+## Done Dec 31
+- **Cozy Markets source** (`cozy.py`, key approved Dec 31). The user enters the key under Scan &
+  settings (DPAPI, `cozy_key.bin`, gitignored). The usual-prices and scammer files are fetched
+  only when Cozy's 6-hour update is due, with ETag (a 304 is free); 30-day histories once a day
+  per owned item, paced under 60 a minute. Local copy in `cozy_cache.json` (gitignored, never
+  shared). New **Cozy** column (usual price; tooltip basis, window, weekly sales and listings,
+  7-day change; double-click opens the item on Cozy). The **Chart** column draws Cozy's 30-day
+  history when it has one, else the own log. The Listings window marks sellers on Cozy's
+  scammer list (red = scam, amber = caution). "Prices from Cozy Markets" link in the footer.
+- **"Prices updated N min ago"** next to Update prices (refreshed every minute); the tooltip
+  gives each source's last check and Cozy's data time and next update.
+- Not changed: Value is still 30-day typical until 7 logged days (the user's choice). Cozy's
+  history could fill the 7-day value at once; ask before switching.
+
 ## Plan v2 (decided Dec 30, evening)
 Re-scoped after Snail Street (snailstreet.finance) launched: it beats this app on forecasts
 and crowd-sourced data, but its screen reader is weaker (the user's judgment). This app leans
