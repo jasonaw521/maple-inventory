@@ -191,11 +191,16 @@ The user: boxes should fill themselves, not be typed in.
 - **Parsing:** a crate's list starts at "contains one random ... from the below list" (its name
   is the line before) and ends at the next sale item's dates. Item names are matched against
   equipment names (OSMS list + Cozy's items, game id < 2,000,000), longest first, so words
-  like "Pillow", "Aurora Stamp" or "Apple" don't count. Posts give **no odds**: items share a
-  crate equally until chances are typed.
-- **First real run (Dec 31):** 11 posts, 5 crates (Mystery Fashion Crate 250 items over its
-  rotations, Founder's 50, Aurora 26, Halloween 50, Holiday 50). **All 26 owned names
-  matched a crate.** Cozy prices the Holiday crate (242,000) and the regular one (~119,000);
+  like "Pillow", "Aurora Stamp" or "Apple" don't count.
+- **Official rates** (the user's pointer, Dec 31): each update links "See all the reward rates
+  for this item here", a separate post (`/general-posts/{id}` in the same feed) with an Item
+  Name | Rate table. Each rates post is read once. The latest rates post per crate replaces
+  the box's item list and chances; a rates post titled "... Crate" also creates its crate if
+  the update's wording was missed (Black Friday).
+- **First real run (Dec 31):** 11 update posts + 7 rates posts (18 requests), 6 crates, all
+  with official rates summing to 100% (Mystery Fashion Crate, Founder's, Aurora, Halloween,
+  Black Friday, Holiday). **All 26 owned names matched a crate and a rate** (e.g. Santa Girl
+  Overall 1.5% Holiday, Black Cat Beanie 5% Aurora, Dark Seraphim 1% regular crate). Cozy prices the Holiday crate (242,000) and the regular one (~119,000);
   Founder's, Halloween and Aurora have no market price, so their items get no cost until one
   appears or a cost is typed.
 - **Boxes and links:** each crate becomes a box (market name = the crate's name, note "From

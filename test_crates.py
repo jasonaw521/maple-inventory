@@ -27,7 +27,10 @@ POST = """<p>Snow Crate</p><p>UTC: Wednesday 8:00 AM</p><p>Available in Classic 
 <p>Unused crates can be turned into an Aurora Stamp.</p>
 <p>Ice Chair</p><p>UTC: Wednesday 8:00 AM</p><p>Ice Chair is a chair.</p>
 <p>The</p><p>Mystery Fashion Crate</p>
-<p>contains one random equip item from the below list:</p><p>Snow Boots, Old Cape</p>"""
+<p>contains one random equip item from the below list:</p><p>Snow Boots, Old Cape</p>
+<p>See all the reward rates for this item <a href="https://www.nexon.com/maplestory/general-post/77">here</a>.</p>"""
+RATES = """<p>Mystery Fashion Crate Rates</p><table><tr><th>Item Name</th><th>Rate</th></tr>
+<tr><td>Snow Boots</td><td>60.00%</td></tr><tr><td>Old Cape</td><td>40.00%</td></tr></table>"""
 KNOWN = {"Snow Hat", "Snow Hat Deluxe", "Snow Boots", "Old Cape", "Deluxe", "Ice Chair"}
 
 
@@ -62,13 +65,17 @@ def main():
               "liveDate": "2026-12-15T16:00:00Z"},
              {"id": 4, "name": "Classic World Patch Notes", "isMSCW": True,
               "liveDate": "2026-12-15T16:00:00Z"}]
-    responses = {crates.INDEX_URL: index, crates.POST_URL.format(id=2): {"body": POST}}
+    responses = {crates.INDEX_URL: index, crates.POST_URL.format(id=2): {"body": POST},
+                 crates.RATES_URL.format(id=77): {"name": "Mystery Fashion Crate Rates",
+                                                  "body": RATES}}
+    check("rates table read", crates.parse_rates(RATES), [("Snow Boots", 60.0), ("Old Cape", 40.0)])
     calls, pauses = [], []
     cache = {"index_at": None, "posts": {}}
     result = crates.refresh(cache, KNOWN, fake(responses, calls), now, sleep=pauses.append)
-    check("index + the one Classic Cash Shop post", calls,
-          [crates.INDEX_URL, crates.POST_URL.format(id=2)])
-    check("fetched", result, {"fetched": 1, "errors": []})
+    check("index + the one Classic Cash Shop post + its rates post", calls,
+          [crates.INDEX_URL, crates.POST_URL.format(id=2), crates.RATES_URL.format(id=77)])
+    check("fetched", result, {"fetched": 2, "errors": []})
+    check("2 s between requests", pauses, [crates.PAUSE])
     check("only the crate sections are kept, not the post",
           "Available in Classic World:" not in "\n".join(cache["posts"]["2"]["body_lines"])
           and len(cache["posts"]["2"]["body_lines"]) < 40, True)
@@ -82,6 +89,15 @@ def main():
           ["Snow Hat", "Snow Hat Deluxe", "Snow Boots"])
     check("date and link", (lists["Snow Crate"]["date"], lists["Snow Crate"]["url"]),
           ("2026-12-15", crates.SITE_POST.format(id=2)))
+    check("official rates attached to their crate", lists["Mystery Fashion Crate"].get("rates"),
+          {"Snow Boots": 60.0, "Old Cape": 40.0})
+    check("no rates post: none", "rates" in lists["Snow Crate"], False)
+    only = crates.crate_lists({"posts": {}, "rates": {
+        "9": {"name": "Sale Crate Rates", "date": "2026-11-22", "rows": [["Old Cape", 100.0]]},
+        "8": {"name": "Mystery Face Coupon Rates", "date": "2026-11-22",
+              "rows": [["Face A", 100.0]]}}}, KNOWN)
+    check("a crate known only from its rates post", (sorted(only), only["Sale Crate"]["items"]),
+          (["Sale Crate"], ["Old Cape"]))
 
     print("Which crate:")
     two = {"Old": {"items": ["Snow Boots"], "date": "2026-11-01"},
@@ -109,6 +125,9 @@ def main():
         tracker.box_sync(con, lists, None)
         check("typed chances survive a sync", {r["name"]: r["chance"] for r in
               tracker.box_items(con, ids["Snow Crate"])}["Snow Hat"], 5)
+        check("official rates become the box's chances", {r["name"]: r["chance"] for r in
+              tracker.box_items(con, ids["Mystery Fashion Crate"])},
+              {"Snow Boots": 60.0, "Old Cape": 40.0})
         linked = tracker.auto_link_boxes(con, lists, ids)
         rows = {r["id"]: r["box_id"] for r in db.list_items(con, show_removed=True)}
         check("owned items linked", (rows[1], rows[2]), (ids["Snow Crate"], ids["Snow Crate"]))

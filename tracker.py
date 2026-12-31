@@ -244,6 +244,15 @@ def box_sync(con, crates, names=None):
                 row = con.execute("SELECT id, market_name FROM boxes WHERE name = ?",
                                   (name,)).fetchone()
             ids[name] = row[0]
+            rates = crate.get("rates")
+            if rates:
+                # Nexon's official rates: the box's list and chances follow the current list
+                con.execute("DELETE FROM box_items WHERE box_id = ?", (row[0],))
+                for item, rate in rates.items():
+                    game_id, _ = game_id_for_name(names, item)
+                    con.execute("INSERT OR REPLACE INTO box_items (box_id, name, game_id, chance) "
+                                "VALUES (?, ?, ?, ?)", (row[0], item, game_id, rate))
+                continue
             for item in crate["items"]:
                 game_id, _ = game_id_for_name(names, item)
                 con.execute("INSERT OR IGNORE INTO box_items (box_id, name, game_id, chance) "

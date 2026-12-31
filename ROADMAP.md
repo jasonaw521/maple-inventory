@@ -223,4 +223,5 @@ friends), packaging, CSV export (trivial, any time). Cozy Markets source: when t
   Nexon's public news feed (index once a day, each post once). Crates become boxes, items link
   to their crate by themselves, each item costs one crate price (Cozy / mesos.watch price of
   the crate). First real run: 5 crates, all 26 owned names matched. Listings window sortable.
-
+- **Official crate rates** from each update's "reward rates" post: chances for all 6 crates;
+  every owned item has its crate and rate.
