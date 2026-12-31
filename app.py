@@ -55,15 +55,15 @@ LOG_FILE = HERE / "app.log"
 # Order (the user, Dec 31): the item, then the sell-or-not signals up front (worth,
 # trend, the market now, Action, where to list, profit), then the details further right.
 ITEM_COLUMNS = ["", "Name", "Value", "Value from", "Chart", "Trend", "1d",
-                "Lowest ask", "vs worth", "Action", "List at", "Profit",
-                "Cozy", "Supply", "Type", "Category", "Tab", "Price paid", "Box", "Days held",
+                "Lowest ask", "vs worth", "Action", "List at", "Profit", "Price paid", "From",
+                "Cozy", "Supply", "Type", "Category", "Tab", "Days held",
                 "Season", "Flags", "Status", "Date acquired", "Source", "Tags", "Notes",
                 "First seen", "Last seen", "In list"]
 COL = {name: i for i, name in enumerate(ITEM_COLUMNS)}
 EDIT_FIELDS = {COL["Price paid"]: "price_paid", COL["Date acquired"]: "acquired",
                COL["Source"]: "source", COL["Tags"]: "tags", COL["Notes"]: "notes"}
 GROUP_COLUMNS = ["", "Name", "Value each", "Value from", "Chart", "Trend", "1d",
-                 "Lowest ask", "vs worth", "Action", "Count", "Total value", "Cozy", "Type",
+                 "Lowest ask", "vs worth", "Action", "From", "Count", "Total value", "Cozy", "Type",
                  "Category", "Tab", "Total paid", "Season", "Flags", "In list"]
 # Header labels: the group on the first line, the column on the second.
 COLUMN_GROUPS = {"Value": "Worth", "Value each": "Worth", "Total value": "Worth",
@@ -761,6 +761,8 @@ def refresh_items(state):
             table.setItem(r, GCOL["Action"], action_item(*item_action(
                 g["first"], price, copies.get(name, 1))))
             table.setItem(r, GCOL["Season"], season_item(g["first"]))
+            table.setItem(r, GCOL["From"], from_item(g["first"], state.get("box_summary") or {},
+                                                     prices, state.get("names")))
             table.setItem(r, GCOL["Total paid"], number_item(g["paid"] or None))
             table.setItem(r, GCOL["Flags"], flags_item(g["flags"]))
             table.setItem(r, GCOL["In list"], mark_item(g["mark"]))
@@ -776,7 +778,7 @@ def refresh_items(state):
             icon.setData(Qt.UserRole + 1, [i["id"]])
             table.setItem(r, 0, icon)
             price = prices.get(i["name"])
-            amount, kind = portfolio.profit(i, prices)
+            amount, kind = portfolio.paid_profit(i, prices)
             cells = {
                 "Name": text_item(i["name"]),
                 "Tab": text_item(i["tab"]),
@@ -786,7 +788,7 @@ def refresh_items(state):
                             if i["status"] == "owned" else text_item("")),
                 "vs worth": vs_worth_item(price),
                 "1d": change1_item(price),
-                "Box": box_item(i, state.get("box_summary") or {}),
+                "From": from_item(i, state.get("box_summary") or {}, prices, state.get("names")),
                 "Supply": supply_item(price),
                 "Action": action_item(*item_action(i, price, copies.get(i["name"], 1))),
                 "Category": category_item(i["category"], portfolio.suggest_category(i)),
@@ -886,32 +888,45 @@ def with_box_costs(state, items):
     return items
 
 
-def box_item(item, summary):
-    """Box column: the box (case) it came from, with its share of the cost."""
-    cell = text_item(item.get("box_name") or "")
-    info = summary.get(item.get("box_id"))
-    if info:
-        lines = [f"From {info['name']}: one box each at "
-                 f"{portfolio.short_mesos(info['price']) or '?'} ({info['from'] or 'no price'})"
-                 + (f", plus {info['extra']} extra box(es) shared by worth" if info["extra"]
-                    else "")]
+def from_item(item, summary, prices, names):
+    """From column: where the item came from when no price paid is entered: its box
+    (NX), "Drop" (non-NX), or "Bought". The tooltip shows profit against one box price."""
+    label, kind = portfolio.origin(item, names)
+    cell = text_item(label.replace("Mystery Fashion Crate", "MFC"))   # Nexon's own short name
+    colour = {"box": theme.TEXT, "paid": theme.GOOD, "nx": theme.WARN}.get(kind, theme.MUTED)
+    cell.setForeground(QBrush(QColor(colour)))
+    lines = []
+    if kind == "box":
+        info = summary.get(item.get("box_id")) or {}
+        lines.append(f"From {label}: one box each at "
+                     f"{portfolio.short_mesos(info.get('price')) or '?'} "
+                     f"({info.get('from') or 'no price'})"
+                     + (f", plus {info['extra']} extra box(es) shared by worth"
+                        if info.get("extra") else ""))
         if item.get("box_cost") is not None:
-            lines.append(f"This item's share (by worth): {item['box_cost']:,.0f}")
+            amount, how = portfolio.profit(item, prices, paid=item["box_cost"])
+            if amount is not None:
+                lines.append(f"{how.capitalize()} profit vs the box: {amount:+,.0f} "
+                             f"(sale less the 3% fee, less {item['box_cost']:,.0f})")
         else:
-            lines.append("No cost yet: the box has no market price; type its cost in the "
-                         "Boxes tab.")
-        cell.setToolTip("\n".join(lines))
+            lines.append("No box price yet: type a cost or stamps in the Boxes tab.")
+    elif kind == "nx":
+        lines.append("An NX item not linked to a box: use More > Came from box..., or type a "
+                     "price paid if you bought it.")
+    elif kind == "drop":
+        lines.append("Not an NX item and no price paid: counted as a drop (cost 0).")
+    else:
+        lines.append("A price paid is entered: see Profit.")
+    cell.setToolTip("\n".join(lines))
     return cell
 
 
 def profit_tip(item, kind):
     if not kind:
-        return None
-    paid = portfolio.cost(item)
-    basis = ("its share of the boxes it came from" if item.get("box_cost") is not None
-             and paid == item["box_cost"] else "price paid" if item.get("price_paid") is not None
-             and portfolio.category_of(item) != "pure" else "nothing (pure)")
-    return f"{kind.capitalize()} profit; cost {paid or 0:,.0f} = {basis}."
+        return ("Only with a price paid (type it in Price paid). Box items: hover From for "
+                "profit vs the box.")
+    return (f"{kind.capitalize()} profit: sale less the 3% shop fee, less the price paid "
+            f"{item['price_paid']:,.0f}.")
 
 
 def totals_text(state):
@@ -2090,8 +2105,8 @@ def mark_selected(state, status):
         while True:
             text, ok = QInputDialog.getText(
                 state["window"], "Mark sold",
-                f"Mark {len(ids)} item(s) as sold.\n\nSale price per item in mesos (optional, "
-                "e.g. 2.5m or 95k). Used for profit made:")
+                f"Mark {len(ids)} item(s) as sold.\n\nSale price per item in mesos, the shop price "
+                "before the 3% fee (optional, e.g. 2.5m or 95k). Used for profit made:")
             if not ok:
                 return
             try:

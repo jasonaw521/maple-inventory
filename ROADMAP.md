@@ -226,3 +226,6 @@ friends), packaging, CSV export (trivial, any time). Cozy Markets source: when t
 - **Official crate rates** from each update's "reward rates" post: chances for all 6 crates;
   every owned item has its crate and rate.
 - **Typed box costs win; stamp costs:** Aurora crate = 20 stamps x your stamp value (Boxes tab).
+- **Profit vs From (Dec 31):** Profit only when a price paid is typed (sale less the 3% shop fee,
+  less the price paid; the fee also applies to totals). Up front, a From column shows the box
+  ("Holiday MFC") with profit vs one box price on hover, "Drop" for non-NX items, or "Bought".

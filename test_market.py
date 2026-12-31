@@ -74,9 +74,25 @@ def main():
     pure = {"name": "Dark Seraphim", "category": "pure", "price_paid": None, "status": "owned"}
     sold = {"name": "Jacket", "category": "flip", "price_paid": 80_000, "status": "sold",
             "sold_price": 100_000}
-    check("flip, unrealised", portfolio.profit(flip, prices), (500_000, "unrealised"))
-    check("pure: whole value", portfolio.profit(pure, prices), (2_000_000, "unrealised"))
-    check("sold: realised", portfolio.profit(sold, prices), (20_000, "realised"))
+    check("flip, unrealised: 2m less 3% fee less 1.5m paid", portfolio.profit(flip, prices),
+          (440_000, "unrealised"))
+    check("pure: whole value less the fee", portfolio.profit(pure, prices),
+          (1_940_000, "unrealised"))
+    check("sold: 100k less 3% less 80k", portfolio.profit(sold, prices), (17_000, "realised"))
+    check("Profit column: only with a price paid", portfolio.paid_profit(pure, prices), (None, ""))
+    check("Profit column with a price paid", portfolio.paid_profit(flip, prices),
+          (440_000, "unrealised"))
+    check("a price paid counts even on a pure item", portfolio.paid_profit(
+        {**pure, "price_paid": 1_000_000}, prices), (940_000, "unrealised"))
+    names = {"by_name": {"Santa Beard": [{"id": 1012000, "source": "cash"}],
+                         "Brown Skullcap": [{"id": 1002000, "source": "items"}]}}
+    check("From: price paid", portfolio.origin({"price_paid": 5}), ("Bought", "paid"))
+    check("From: the box", portfolio.origin({"box_id": 3, "box_name": "Holiday Crate"}),
+          ("Holiday Crate", "box"))
+    check("From: NX not linked", portfolio.origin({"name": "Santa Beard"}, names),
+          ("NX, box?", "nx"))
+    check("From: non-NX is a drop", portfolio.origin({"name": "Brown Skullcap"}, names),
+          ("Drop", "drop"))
     check("flip without price paid", portfolio.profit({**flip, "price_paid": None}, prices),
           (None, ""))
     check("no market price", portfolio.profit({**flip, "name": "Unknown"}, prices), (None, ""))
@@ -132,9 +148,9 @@ def main():
     check("flip: count, cost, value, unrealised, realised",
           (totals["flip"]["count"], totals["flip"]["cost"], totals["flip"]["value"],
            totals["flip"]["unrealised"], totals["flip"]["realised"]),
-          (1, 1_500_000, 2_000_000, 500_000, 20_000))
-    check("pure: cost 0, all profit", (totals["pure"]["cost"], totals["pure"]["unrealised"]),
-          (0.0, 2_000_000))
+          (1, 1_500_000, 2_000_000, 440_000, 17_000))
+    check("pure: cost 0, all profit after the fee",
+          (totals["pure"]["cost"], totals["pure"]["unrealised"]), (0.0, 1_940_000))
 
     print("MesoWatch lookups (faked, offline):")
     with tempfile.TemporaryDirectory() as folder:
@@ -466,8 +482,8 @@ def main():
     check("removed items take no share", 15 in costs, False)
     pure_from_box = {**linked[0], "box_cost": costs[10]}
     check("pure item from a box: cost is its box share", portfolio.cost(pure_from_box), 6_250_000)
-    check("...profit against it", portfolio.profit(pure_from_box, box_prices),
-          (-250_000, "unrealised"))
+    check("...profit against it (6m less 3% less 6.25m)",
+          portfolio.profit(pure_from_box, box_prices), (-430_000, "unrealised"))
     check("pure item not from a box: still 0", portfolio.cost({"category": "pure"}), 0.0)
     check("a price paid beats the box share", portfolio.cost(
         {"category": "flip", "price_paid": 5_000_000, "box_cost": 1}), 5_000_000)

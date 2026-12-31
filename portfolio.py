@@ -108,17 +108,59 @@ def value(item, prices):
     return value_basis(prices.get(item["name"]))[0]
 
 
-def profit(item, prices):
-    """(amount, "realised" / "unrealised") or (None, "") when it can't be worked out."""
-    paid = cost(item)
+SHOP_FEE = 0.03          # the shop keeps 3% of each sale (Jason, Dec 31)
+
+
+def net(amount):
+    """What you keep from a shop sale at this price (after the 3% fee)."""
+    return None if amount is None else amount * (1 - SHOP_FEE)
+
+
+def profit(item, prices, paid=None):
+    """(amount, "realised" / "unrealised") or (None, "") when it can't be worked out:
+    the sale (sold price, or Value for owned items) less the 3% shop fee, less the cost
+    (`cost(item)` unless paid is given)."""
+    paid = cost(item) if paid is None else paid
     if item.get("status") == "sold":
         if item.get("sold_price") is None or paid is None:
             return None, ""
-        return item["sold_price"] - paid, "realised"
+        return net(item["sold_price"]) - paid, "realised"
     now = value(item, prices)
     if now is None or paid is None:
         return None, ""
-    return now - paid, "unrealised"
+    return net(now) - paid, "unrealised"
+
+
+def paid_profit(item, prices):
+    """Profit against a price paid that was typed in (the Profit column): sale less
+    the 3% fee less the price paid. (None, "") when no price paid is entered: then
+    the item came from a box or a drop, shown in the From column instead."""
+    if item.get("price_paid") is None:
+        return None, ""
+    return profit(item, prices, paid=item["price_paid"])
+
+
+def is_nx(item, names=None):
+    """True for Cash Shop (NX) items: linked to a box, or a Cash Shop record in the
+    item-name list."""
+    if item.get("box_id"):
+        return True
+    if not names:
+        return False
+    records = (names.get("by_name") or {}).get(item.get("name")) or []
+    return any(r.get("source") == "cash" for r in records)
+
+
+def origin(item, names=None):
+    """(label, kind) for the From column: ("Bought", "paid") with a price paid, the
+    box's name ("box"), "NX, box?" for an NX item not linked to a box, else "Drop"."""
+    if item.get("price_paid") is not None:
+        return "Bought", "paid"
+    if item.get("box_name"):
+        return item["box_name"], "box"
+    if is_nx(item, names):
+        return "NX, box?", "nx"
+    return "Drop", "drop"
 
 
 def days_held(item, today=None):
