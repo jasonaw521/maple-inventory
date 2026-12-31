@@ -121,6 +121,18 @@ def main():
           cozy.check_key("bad", fake([], {"/scammers": 401}))[1][:20], "Cozy didn't recognis")
     check("check_key: good key", cozy.check_key("cozy_test", fake([])), (True, ""))
 
+    print("7-day typical:")
+    days = [(f"2026-12-{d:02d}", 100 + d) for d in range(20, 32)]
+    check("median of the last 7 days", cozy.week_typical(days), 128)
+    check("empty days left out, still enough",
+          cozy.week_typical(days[:-7] + [(d, u) for d, u in days[-7:] if u % 2]), 128)
+    check("too few days: None", cozy.week_typical(days[-3:]), None)
+    check("no history: None", cozy.week_typical([]), None)
+    prices = {"Santa Girl Overall": {"typical": 165000}}
+    cozy.merge(prices, cache, {"Santa Girl Overall": 1051000, "Gone": 5})
+    check("merge adds Cozy figures to priced items only",
+          (prices["Santa Girl Overall"]["cozy_usual"], "Gone" in prices), (240000, False))
+
     print("Reading:")
     check("scammer found, case ignored", cozy.scammer(cache, "otherseller")["level"], "caution")
     check("other sellers not flagged", cozy.scammer(cache, "Seller"), None)

@@ -62,15 +62,20 @@ def undercut(price):
 
 
 def value_basis(price):
-    """(mesos, basis) for one copy. basis "7-day": the median of the daily lowest
-    ask over the last 7 logged days (market.latest's "ask7"), once 7 days are
-    logged. Until then "30-day": mesos.watch's 30-day typical, which lags fast moves
-    (Jason, Dec 30: Santa Girl Overall 165k typical, 280k cheapest ask, +73% in a
-    week). (None, "") without a price."""
+    """(mesos, basis) for one copy, the first that exists of:
+    "Cozy 7-day": median of Cozy Markets' daily usual price over its last 7 days
+      (cozy.merge's "cozy7"; Jason, Dec 31);
+    "mesos 7-day": median of the daily lowest ask over the last 7 logged days
+      (market.latest's "ask7"), kept as the cross-check (see tracker.record_checks);
+    "30-day": mesos.watch's 30-day typical, which lags fast moves (Dec 30: Santa
+      Girl Overall 165k typical, 280k cheapest ask, +73% in a week).
+    (None, "") without a price."""
     if not price or price.get("typical") is None:
         return None, ""
+    if price.get("cozy7") is not None:
+        return price["cozy7"], "Cozy 7-day"
     if price.get("ask7") is not None:
-        return price["ask7"], "7-day"
+        return price["ask7"], "mesos 7-day"
     return price["typical"], "30-day"
 
 

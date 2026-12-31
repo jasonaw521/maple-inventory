@@ -82,10 +82,13 @@ def main():
     check("no market price", portfolio.profit({**flip, "name": "Unknown"}, prices), (None, ""))
     santa = {"typical": 165_000, "cheapest": 280_000, "sales_30d": 3916, "listings": 25,
              "ask7": None, "ask_days": 1}
-    check("value: under 7 logged days = 30-day typical",
+    check("value: no 7-day figure = 30-day typical",
           portfolio.value_basis(santa), (165_000, "30-day"))
-    check("value: 7 logged days = 7-day typical",
-          portfolio.value_basis({**santa, "ask7": 250_000}), (250_000, "7-day"))
+    check("value: mesos.watch 7-day when logged",
+          portfolio.value_basis({**santa, "ask7": 250_000}), (250_000, "mesos 7-day"))
+    check("value: Cozy 7-day first",
+          portfolio.value_basis({**santa, "ask7": 250_000, "cozy7": 240_000}),
+          (240_000, "Cozy 7-day"))
 
     print("List high:")
     import tracker
@@ -223,7 +226,17 @@ def main():
         p = market.latest(con, t0 + timedelta(days=7))["Item 3"]
         check("8 logged days: 7-day median of the daily lowest ask (spike ignored)",
               (p["ask_days"], p["ask7"]), (7, 180_000))
-        check("... and Value uses it", portfolio.value_basis(p), (180_000, "7-day"))
+        check("... and Value uses it", portfolio.value_basis(p), (180_000, "mesos 7-day"))
+        p["cozy7"], p["cozy_usual"] = 170_000, 175_000
+        check("cross-check rows written", tracker.record_checks(
+            con, ["Item 3", "Item 3", "Nothing"], {"Item 3": p}, t0 + timedelta(days=7)), 1)
+        row = dict(con.execute("SELECT * FROM value_checks").fetchone())
+        check("cross-check keeps both 7-day figures",
+              (row["cozy7"], row["mesos7"], row["mesos_days"], row["mesos_typical"]),
+              (170_000, 180_000, 7, 100_003))
+        tracker.record_checks(con, ["Item 3"], {"Item 3": p}, t0 + timedelta(days=7, hours=2))
+        check("one row per item and day", con.execute(
+            "SELECT COUNT(*) FROM value_checks").fetchone()[0], 1)
         p = market.latest(con, t0 + timedelta(days=30))["Item 3"]
         check("days older than 2 weeks don't count", p["ask7"], None)
 

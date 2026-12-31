@@ -302,12 +302,19 @@ def price_item(price, amount):
     item = number_item(amount)
     if price:
         _, basis = portfolio.value_basis(price)
-        lines = [("Value: 7-day typical (median of the daily lowest ask over the last 7 "
-                  "logged days)." if basis == "7-day" else
-                  f"Value: 30-day typical for now ({price.get('ask_days', 0)} of "
-                  f"{market.ASK_DAYS} days logged; switches to the 7-day typical after that)."),
-                 f"Typical {portfolio.short_mesos(price.get('typical'))} "
-                 f"(from {price.get('source')}, {price.get('at', '?')[:16]})"]
+        lines = [{"Cozy 7-day": "Value: Cozy Markets' 7-day typical (median of its daily "
+                                "usual price over the last 7 days).",
+                  "mesos 7-day": "Value: 7-day typical from mesos.watch (median of the daily "
+                                 "lowest ask over the last 7 logged days).",
+                  }.get(basis, "Value: 30-day typical (no 7-day figure yet).")]
+        mesos7, days = price.get("ask7"), price.get("ask_days", 0)
+        if basis == "Cozy 7-day":
+            lines.append(f"Cross-check, mesos.watch 7-day: {mesos7:,.0f} ("
+                         f"{(mesos7 / price['cozy7'] - 1) * 100:+.0f}% vs Cozy)" if mesos7 else
+                         f"Cross-check, mesos.watch 7-day: {days} of {market.ASK_DAYS} days "
+                         "logged so far")
+        lines.append(f"30-day typical {portfolio.short_mesos(price.get('typical'))} "
+                     f"(from {price.get('source')}, {price.get('at', '?')[:16]})")
         if price.get("sales_30d") is not None:
             lines.append(f"{price['sales_30d']:,} sales in 30 days, {price.get('listings') or 0} "
                          f"listings now, cheapest {portfolio.short_mesos(price.get('cheapest'))}")
@@ -864,6 +871,11 @@ def start_prices_refresh(state, by_hand=False):
     state["prices_thread"].start()
 
 
+def load_prices(state):
+    """market.latest plus Cozy's figures (cozy7 for Value, cozy_usual, cozy_url)."""
+    return cozy.merge(market.latest(state["con"]), state.get("cozy") or {}, wanted_items(state))
+
+
 def cozy_work(cache, wanted):
     """True if Cozy has something due: a new usual-prices or scammer file, or the
     daily history of an owned item."""
@@ -906,8 +918,11 @@ def finish_prices_refresh(state):
         failed += [r["error"] for r in found.values() if isinstance(r, dict) and "error" in r]
     if failed:
         log_error(f"prices: {len(failed)} lookup(s) failed, e.g. {failed[0]}")
-    state["prices"] = market.latest(state["con"])
-    tracker.record_value(state["con"], db.list_items(state["con"]), state["prices"])
+    state["prices"] = load_prices(state)
+    owned = db.list_items(state["con"])
+    tracker.record_value(state["con"], owned, state["prices"])
+    tracker.record_checks(state["con"], [i["name"] for i in owned if i["status"] == "owned"],
+                          state["prices"])
     text = "Prices: " + "; ".join(parts)
     add_event(state, text)
     set_status_text(state, text + ("." if not failed else f". Failed: {failed[0][:80]}"))
@@ -2544,7 +2559,7 @@ def main():
     state["live"]["volume"] = settings.get("volume", 70)
     state["overlay"] = overlay.build(settings)
     state["marker"] = marker.build(settings)
-    state["prices"] = market.latest(state["con"])
+    state["prices"] = load_prices(state)
     state["window"] = build_window(state)
     if "--smoke-test" not in sys.argv:
         start_names_refresh(state)

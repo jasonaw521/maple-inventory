@@ -183,6 +183,27 @@ def record_value(con, items, prices, now=None):
     return {"day": row[0], "value": value, "cost": cost, "items": len(owned), "priced": priced}
 
 
+def record_checks(con, names, prices, now=None):
+    """Write today's cross-check row per owned item name to value_checks (replacing
+    today's earlier one): Cozy's 7-day typical next to the one built from
+    mesos.watch (median daily lowest ask, once 7 days are logged), the 30-day
+    typical and the cheapest ask. The comparison data for a later, better model.
+    Returns the number of rows written."""
+    now = now or datetime.now()
+    day, at, rows = now.strftime("%Y-%m-%d"), now_text(now), []
+    for name in sorted(set(names)):
+        p = prices.get(name)
+        if not p or (p.get("cozy7") is None and p.get("typical") is None):
+            continue
+        rows.append((day, name, at, p.get("cozy7"), p.get("cozy_usual"), p.get("ask7"),
+                     p.get("ask_days"), p.get("typical"), p.get("cheapest")))
+    with con:
+        con.executemany("INSERT OR REPLACE INTO value_checks (day, name, at, cozy7, cozy_usual, "
+                        "mesos7, mesos_days, mesos_typical, cheapest) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+    return len(rows)
+
+
 def value_series(con):
     """[{"day", "value", "cost", "items", "priced", "by_category"}] oldest first."""
     rows = []

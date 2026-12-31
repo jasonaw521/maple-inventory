@@ -115,6 +115,19 @@ CREATE TABLE IF NOT EXISTS box_items (
     chance REAL,
     PRIMARY KEY (box_id, name)
 );
+CREATE TABLE IF NOT EXISTS value_checks (
+    day TEXT NOT NULL,
+    name TEXT NOT NULL,
+    at TEXT NOT NULL,
+    cozy7 REAL,
+    cozy_usual REAL,
+    mesos7 REAL,
+    mesos_days INTEGER,
+    mesos_typical REAL,
+    cheapest REAL,
+    PRIMARY KEY (name, day)
+);
+
 CREATE TABLE IF NOT EXISTS value_history (
     day TEXT PRIMARY KEY,
     at TEXT NOT NULL,

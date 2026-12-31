@@ -214,6 +214,37 @@ def fetch_histories(key, cache, item_ids, opener=None, pause=PAUSE_SECONDS, stop
     return fetched, errors
 
 
+WEEK_MIN_POINTS = 4             # a 7-day typical needs this many priced days of the 7
+
+
+def week_typical(points):
+    """Median usual price over the last 7 days of a history ([(day, usual)], oldest
+    first; the newest day counts as day 7), or None with fewer than WEEK_MIN_POINTS."""
+    if not points:
+        return None
+    newest = datetime.strptime(points[-1][0], "%Y-%m-%d")
+    start = (newest - timedelta(days=6)).strftime("%Y-%m-%d")
+    week = sorted(u for d, u in points if d >= start)
+    if len(week) < WEEK_MIN_POINTS:
+        return None
+    middle = len(week) // 2
+    return week[middle] if len(week) % 2 else (week[middle - 1] + week[middle]) / 2
+
+
+def merge(prices, cache, wanted):
+    """Add Cozy's figures to each priced item in market.latest's {name: price}:
+    cozy_usual, cozy7 (7-day typical from its history), cozy_url. In place; returns
+    prices. Items Cozy doesn't have are left as they are."""
+    for name, row in match(cache, wanted).items():
+        price = prices.get(name)
+        if price is None:
+            continue
+        price["cozy_usual"] = row.get("usual")
+        price["cozy_url"] = row.get("url")
+        price["cozy7"] = week_typical(series(cache, row.get("item_id")))
+    return prices
+
+
 def series(cache, item_id):
     """[(day, usual)] oldest first, days without a price left out."""
     entry = (cache.get("history") or {}).get(str(item_id)) or {}

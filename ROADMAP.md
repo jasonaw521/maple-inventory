@@ -129,8 +129,20 @@ $0 for everything above except the optional code signing (~$10/month or more).
   scammer list (red = scam, amber = caution). "Prices from Cozy Markets" link in the footer.
 - **"Prices updated N min ago"** next to Update prices (refreshed every minute); the tooltip
   gives each source's last check and Cozy's data time and next update.
-- Not changed: Value is still 30-day typical until 7 logged days (the user's choice). Cozy's
-  history could fill the 7-day value at once; ask before switching.
+- **Value = Cozy's 7-day typical (the user's choice, Dec 31):** the median of Cozy's daily usual
+  price over its last 7 days (at least 4 priced days). Without it, the mesos.watch 7-day
+  (median daily lowest ask, once 7 days are logged), else the 30-day typical. The Value
+  tooltip names the basis and shows the mesos.watch 7-day as a cross-check.
+- **Cross-check log:** `value_checks` gets one row per owned item per day: Cozy 7-day, Cozy
+  usual, mesos.watch 7-day (and how many days it has), 30-day typical, cheapest ask. This is
+  the data for the comparison below.
+
+### Next for prices: compare the two 7-day figures, then a better model
+Once the mesos.watch 7-day exists (about 7 days of daily updates, so around Jan 7), compare it
+with Cozy's from `value_checks`: how far apart they are, which one leads, and which better
+predicts the next week's prices and the user's spot checks and real sales. The winner, or a
+weighted blend, becomes Value, and these rows train the model-based suggestions (with Nexon
+news as inputs, see "Later" under Plan v2).
 
 ## Plan v2 (decided Dec 30, evening)
 Re-scoped after Snail Street (snailstreet.finance) launched: it beats this app on forecasts
