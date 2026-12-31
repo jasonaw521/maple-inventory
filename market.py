@@ -249,7 +249,8 @@ def latest(con, now=None):
     """{name: price} with the newest snapshot of the preferred source (mesos.watch
     when it has one, else meso.watch). price keys: typical, low, high, trend7d,
     liquidity, sales_30d, listings, cheapest, premium (cheapest vs typical), source,
-    url (MesoWatch page if known), at, stale_hours, history (own log, oldest first)."""
+    url (MesoWatch page if known), at, stale_hours, history (own log, oldest first),
+    ask_yesterday (the last lowest ask logged yesterday, or None)."""
     now = now or datetime.now()
     since = (now - timedelta(days=HISTORY_DAYS)).strftime("%Y-%m-%d")
     history, asks = {}, {}
@@ -289,6 +290,9 @@ def latest(con, now=None):
             "url": urls.get(name), "at": row["at"], "stale_hours": stale,
             "history": history.get((name, row["source"]), [])}
         recent = [a for d, a in asks.get(name, []) if d >= ask_since][-ASK_DAYS:]
+        yesterday = (now - timedelta(days=1)).strftime("%Y-%m-%d")
+        prices[name]["ask_yesterday"] = next((a for d, a in asks.get(name, [])
+                                              if d == yesterday), None)
         prices[name]["ask_days"] = len(recent)
         prices[name]["ask7"] = statistics.median(recent) if len(recent) >= ASK_DAYS else None
     return prices

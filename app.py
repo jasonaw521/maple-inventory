@@ -55,7 +55,7 @@ LOG_FILE = HERE / "app.log"
 # Order (the user, Dec 31): the item, then the sell-or-not signals up front (worth,
 # trend, the market now, Action, where to list, profit), then the details further right.
 ITEM_COLUMNS = ["", "Name", "Value", "Value from", "Chart", "Trend", "1d",
-                "Lowest ask", "vs worth", "Action", "List at", "Profit", "Price paid", "From",
+                "Lowest ask", "Yesterday", "vs worth", "Action", "List at", "Profit", "Price paid", "From",
                 "Cozy", "Supply", "Type", "Category", "Tab", "Days held",
                 "Season", "Flags", "Status", "Date acquired", "Source", "Tags", "Notes",
                 "First seen", "Last seen", "In list"]
@@ -63,14 +63,14 @@ COL = {name: i for i, name in enumerate(ITEM_COLUMNS)}
 EDIT_FIELDS = {COL["Price paid"]: "price_paid", COL["Date acquired"]: "acquired",
                COL["Source"]: "source", COL["Tags"]: "tags", COL["Notes"]: "notes"}
 GROUP_COLUMNS = ["", "Name", "Value each", "Value from", "Chart", "Trend", "1d",
-                 "Lowest ask", "vs worth", "Action", "From", "Count", "Total value", "Cozy", "Type",
+                 "Lowest ask", "Yesterday", "vs worth", "Action", "From", "Count", "Total value", "Cozy", "Type",
                  "Category", "Tab", "Total paid", "Season", "Flags", "In list"]
 # Header labels: the group on the first line, the column on the second.
 COLUMN_GROUPS = {"Value": "Worth", "Value each": "Worth", "Total value": "Worth",
                  "Value from": "Worth", "Cozy": "Trend (Cozy)", "Trend": "Trend (Cozy)",
                  "1d": "Trend (Cozy)", "Chart": "Trend (Cozy)", "Lowest ask": "Market now",
-                 "vs worth": "Market now", "Supply": "Market now", "List at": "Market now"}
-HEADER_NAMES = {"Trend": "7d", "Cozy": "Cozy usual"}
+                 "Yesterday": "Market now", "vs worth": "Market now", "Supply": "Market now", "List at": "Market now"}
+HEADER_NAMES = {"Trend": "7d", "Cozy": "Cozy usual", "Yesterday": "Ask yesterday"}
 SELL_NOW_LISTINGS_MINUTES = 10      # live listings for Sell now items: at most this often
 LISTINGS_PER_REFRESH = 8            # ...and at most this many per prices refresh
 LISTINGS_RESERVE = 200              # ...only while more than this many calls are left today
@@ -193,7 +193,7 @@ def stat_card(label, colour=None, icon=None):
     return card, value, note
 
 
-NUMERIC_HEADERS = {"Value", "Cozy", "Lowest ask", "List at", "Profit", "Price paid", "Days held", "Count",
+NUMERIC_HEADERS = {"Value", "Cozy", "Lowest ask", "Yesterday", "List at", "Profit", "Price paid", "Days held", "Count",
                    "1d", "vs worth",
                    "Value each", "Total value", "Total paid", "Trend", "Qty", "Target", "Typical",
                    "Cheapest", "Price", "Chance", "Cost", "Each", "Market value", "Change",
@@ -453,6 +453,21 @@ def percent_item(value, tip="", good_up=True):
             if abs(value) >= 10 else theme.MUTED
         cell.setForeground(QBrush(QColor(colour)))
     return cell
+
+
+def yesterday_item(price):
+    """Ask yesterday: the last lowest ask logged yesterday (mesos.watch), with today's
+    change in the tooltip."""
+    before = (price or {}).get("ask_yesterday")
+    now = (price or {}).get("cheapest")
+    if before is None:
+        return number_item(None, "No lowest ask was logged yesterday (prices are logged "
+                                 "when MIMS updates them).")
+    tip = (f"Lowest ask yesterday: {before:,.0f} (the last one logged that day, "
+           "mesos.watch).")
+    if now:
+        tip += f"\nToday {now:,.0f}: {(now / before - 1) * 100:+.0f}% since yesterday."
+    return number_item(before, tip)
 
 
 def vs_worth_item(price):
@@ -781,6 +796,7 @@ def refresh_items(state):
             table.setItem(r, GCOL["Total value"],
                           price_item(price, None if each is None else each * len(g["ids"])))
             table.setItem(r, GCOL["Lowest ask"], number_item((price or {}).get("cheapest")))
+            table.setItem(r, GCOL["Yesterday"], yesterday_item(price))
             table.setItem(r, GCOL["vs worth"], vs_worth_item(price))
             table.setItem(r, GCOL["1d"], change1_item(price))
             table.setItem(r, GCOL["Trend"], trend_item(price))
@@ -817,6 +833,7 @@ def refresh_items(state):
                 "Tab": text_item(i["tab"]),
                 "Type": text_item(portfolio.slot_type(i["game_id"])),
                 "Lowest ask": number_item((price or {}).get("cheapest")),
+                "Yesterday": yesterday_item(price),
                 "List at": (list_at_item(price, ladder, i)
                             if i["status"] == "owned" else text_item("")),
                 "vs worth": vs_worth_item(price),
@@ -974,11 +991,34 @@ def profit_tip(item, kind):
             f"{item['price_paid']:,.0f} (no List at price yet).")
 
 
+def list_prices(state, items):
+    """{item id: List at price} for owned items: the selling playbook from fresh live
+    listings (outliers and stale asks skipped) when fetched, else from the prices call."""
+    prices = state.get("prices", {})
+    out = {}
+    for i in items:
+        if i.get("status") == "owned":
+            price = prices.get(i["name"])
+            if price:
+                out[i["id"]] = list_advice(price, fresh_ladder(state, i["name"])).get("list_at")
+    return out
+
+
 def totals_text(state):
-    """One line per category: count, cost, market value, profit."""
+    """One line per category: count, cost, value at the List at price, profit; then the
+    whole inventory."""
     items = with_box_costs(state, db.list_items(state["con"], show_removed=True))
-    totals = portfolio.category_totals(items, state.get("prices", {}))
+    prices = state.get("prices", {})
+    sale = list_prices(state, items)
+    totals = portfolio.category_totals(items, prices, sale)
+    owned = [i for i in items if i.get("status") == "owned"]
+    listed = sum(t["value"] for t in totals.values())
+    worth = sum(portfolio.value(i, prices) or 0 for i in owned)
     parts = []
+    if listed:
+        parts.append(f"<b>Inventory at List at {portfolio.short_mesos(listed)}</b> (you keep "
+                     f"{portfolio.short_mesos(portfolio.net(listed))} after the 3% shop fee; "
+                     f"worth {portfolio.short_mesos(worth)})")
     for key in list(portfolio.CATEGORIES) + [""]:
         t = totals.get(key)
         if not t or not (t["count"] or t["realised"]):
@@ -988,7 +1028,7 @@ def totals_text(state):
         if t["cost"]:
             bits.append(f"cost {portfolio.short_mesos(t['cost'])}")
         if t["priced"]:
-            bits.append(f"value {portfolio.short_mesos(t['value'])}")
+            bits.append(f"at List at {portfolio.short_mesos(t['value'])}")
         if t["unrealised"] and key != "keep":
             colour = theme.GOOD if t["unrealised"] >= 0 else theme.BAD
             bits.append(f"<span style='color:{colour}'>{portfolio.short_mesos(t['unrealised'])}"
@@ -1287,7 +1327,7 @@ def finish_prices_refresh(state):
     if report.get("ladders"):
         parts.append(f"live listings for {len(report['ladders'])} Sell now item(s)")
     owned = with_box_costs(state, db.list_items(state["con"]))
-    tracker.record_value(state["con"], owned, state["prices"])
+    tracker.record_value(state["con"], owned, state["prices"], sale=list_prices(state, owned))
     copies = portfolio.copies_by_name(owned)
     actions = {i["name"]: portfolio.action(i, state["prices"].get(i["name"]),
                                            copies.get(i["name"], 1))[0]
@@ -1862,7 +1902,7 @@ def refresh_value(state):
         return
     series = tracker.value_series(state["con"])
     points = [(datetime.strptime(r["day"], "%Y-%m-%d"), r["value"]) for r in series]
-    charts.show(state["value_chart"], [("Market value", points)], "mesos",
+    charts.show(state["value_chart"], [("Value at List at", points)], "mesos",
                 "No value history yet: it starts with the first price update.")
     table = w["value_table"]
     table.setRowCount(len(series))
@@ -1882,15 +1922,20 @@ def refresh_value(state):
     if series:
         last = series[-1]
         first = series[0]
+        same = [r for r in series if r.get("worth") is not None]   # List at basis (Dec 31 on)
+        first = same[0] if same and last.get("worth") is not None else first
         change = last["value"] - first["value"]
         colour = theme.GOOD if change >= 0 else theme.BAD
         w["value_head"].setText(
             f"<span style='font-size:14pt; font-weight:700'>{last['value']:,.0f}</span> mesos "
-            f"market value ({last['priced']} of {last['items']} items priced) &nbsp; "
+            f"at the List at price ({last['priced']} of {last['items']} items priced"
+            + (f"; worth {last['worth']:,.0f}" if last.get("worth") is not None else "")
+            + ") &nbsp; "
             + (f"<span style='color:{colour}'>{change:+,.0f} since {first['day']}</span>"
-               if len(series) > 1 else "") +
-            "<br><span style='color:%s'>One point per day, saved after each price update."
-            "</span>" % theme.MUTED)
+               if first is not last else "") +
+            "<br><span style='color:%s'>One point per day, saved after each price update. Each "
+            "item counts at its List at price (the non-outlier lowest ask playbook), or worth "
+            "without one; days before Dec 31 counted worth only.</span>" % theme.MUTED)
     else:
         w["value_head"].setText("Inventory value over time.")
     pick = w["value_item"]

@@ -32,6 +32,7 @@ NEW_ITEM_COLUMNS = {"game_id": "INTEGER", "category": "TEXT", "tags": "TEXT",
 NEW_BOX_COLUMNS = {"market_name": "TEXT",         # the box as a tradable item, for its price
                    "opened": "INTEGER",           # how many of these boxes were opened
                    "stamps": "REAL"}              # cost in Aurora Stamps (Aurora crate: 20)
+NEW_HISTORY_COLUMNS = {"worth": "REAL"}  # all at Value; value itself is at List at (Dec 31 on)
 NEW_CHECK_COLUMNS = {"cozy_change7": "REAL", "cozy_basis": "TEXT", "cozy_window": "TEXT",
                      "cozy_sales_week": "INTEGER", "cozy_listings": "INTEGER",
                      "mesos_listings": "INTEGER", "mesos_sales30": "INTEGER", "action": "TEXT"}
@@ -187,7 +188,8 @@ def connect(path=DB_FILE):
         if column not in columns:
             con.execute(f"ALTER TABLE items ADD COLUMN {column} {kind}")
     for table, new in (("prices", NEW_PRICE_COLUMNS), ("boxes", NEW_BOX_COLUMNS),
-                       ("value_checks", NEW_CHECK_COLUMNS)):
+                       ("value_checks", NEW_CHECK_COLUMNS),
+                       ("value_history", NEW_HISTORY_COLUMNS)):
         have = {row["name"] for row in con.execute(f"PRAGMA table_info({table})")}
         for column, kind in new.items():
             if column not in have:

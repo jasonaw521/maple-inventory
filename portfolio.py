@@ -393,9 +393,18 @@ def copies_by_name(items):
     return counts
 
 
-def category_totals(items, prices):
+def sale_price(item, prices, sale=None):
+    """What an owned item would list at: sale[item id] (the suggested List at, from the
+    non-outlier lowest ask) when known, else Value."""
+    listed = (sale or {}).get(item.get("id"))
+    return listed if listed is not None else value(item, prices)
+
+
+def category_totals(items, prices, sale=None):
     """{category key or "": {"count", "cost", "value", "unrealised", "realised",
-    "priced"}} over owned items (and sold ones for realised profit)."""
+    "priced", "listed"}} over owned items (and sold ones for realised profit). Value
+    is each item at its List at price (sale: {item id: price}) or Value without one;
+    "listed" counts the items with a List at price."""
     totals = {}
     for item in items:
         status = item.get("status")
@@ -403,18 +412,19 @@ def category_totals(items, prices):
             continue
         t = totals.setdefault(category_of(item) or "", {"count": 0, "cost": 0.0, "value": 0.0,
                                                          "unrealised": 0.0, "realised": 0.0,
-                                                         "priced": 0})
-        amount, kind = profit(item, prices)
+                                                         "priced": 0, "listed": 0})
+        now = sale_price(item, prices, sale) if status == "owned" else None
+        amount, kind = profit(item, prices, sale=now)
         if status == "sold":
             if kind == "realised":
                 t["realised"] += amount
             continue
         t["count"] += 1
         t["cost"] += cost(item) or 0
-        now = value(item, prices)
         if now is not None:
             t["value"] += now
             t["priced"] += 1
+            t["listed"] += (sale or {}).get(item.get("id")) is not None
         if kind == "unrealised":
             t["unrealised"] += amount
     return totals

@@ -295,23 +295,28 @@ def auto_link_boxes(con, crates, ids):
 
 
 # ---------- Value over time ----------
-def record_value(con, items, prices, now=None):
+def record_value(con, items, prices, now=None, sale=None):
     """Write today's inventory value (owned items) to value_history, replacing an
-    earlier row from today. Returns the row written."""
+    earlier row from today: each item at its List at price (sale: {item id: price},
+    the non-outlier lowest ask playbook), else Value; worth keeps the all-Value total.
+    Returns the row written."""
     import portfolio
     now = now or datetime.now()
     owned = [i for i in items if i.get("status") == "owned"]
-    totals = portfolio.category_totals(owned, prices)
-    value = sum(portfolio.value(i, prices) or 0 for i in owned)
-    priced = sum(portfolio.value(i, prices) is not None for i in owned)
+    totals = portfolio.category_totals(owned, prices, sale)
+    each = [portfolio.sale_price(i, prices, sale) for i in owned]
+    value = sum(v or 0 for v in each)
+    priced = sum(v is not None for v in each)
+    worth = sum(portfolio.value(i, prices) or 0 for i in owned)
     cost = sum(portfolio.cost(i) or 0 for i in owned)
     by_category = {k or "none": round(t["value"]) for k, t in totals.items()}
     row = (now.strftime("%Y-%m-%d"), now_text(now), value, cost, len(owned), priced,
-           json.dumps(by_category))
+           json.dumps(by_category), worth)
     with con:
         con.execute("INSERT OR REPLACE INTO value_history (day, at, value, cost, items, priced, "
-                    "by_category) VALUES (?, ?, ?, ?, ?, ?, ?)", row)
-    return {"day": row[0], "value": value, "cost": cost, "items": len(owned), "priced": priced}
+                    "by_category, worth) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", row)
+    return {"day": row[0], "value": value, "cost": cost, "items": len(owned), "priced": priced,
+            "worth": worth}
 
 
 def record_checks(con, names, prices, now=None, actions=None):

@@ -164,6 +164,12 @@ def main():
           (1, 1_500_000, 2_000_000, 440_000, 17_000))
     check("pure: cost 0, all profit after the fee",
           (totals["pure"]["cost"], totals["pure"]["unrealised"]), (0.0, 1_940_000))
+    flip_id, pure_id = {**flip, "id": 1}, {**pure, "id": 2}
+    totals = portfolio.category_totals([flip_id, pure_id], prices, sale={1: 1_800_000})
+    check("totals at the List at price (worth when none)",
+          (totals["flip"]["value"], totals["flip"]["listed"], totals["pure"]["value"],
+           totals["pure"]["listed"]), (1_800_000, 1, 2_000_000, 0))
+    check("...profit at the List at price after the fee", totals["flip"]["unrealised"], 246_000)
 
     print("MesoWatch lookups (faked, offline):")
     with tempfile.TemporaryDirectory() as folder:
@@ -261,6 +267,9 @@ def main():
         check("8 logged days: 7-day median of the daily lowest ask (spike ignored)",
               (p["ask_days"], p["ask7"]), (7, 180_000))
         check("... and Value uses it", portfolio.value_basis(p), (180_000, "mesos 7-day"))
+        check("lowest ask yesterday", p["ask_yesterday"], 190_000)
+        check("no ask logged yesterday",
+              market.latest(con, t0 + timedelta(days=30))["Item 3"]["ask_yesterday"], None)
         p["cozy7"], p["cozy_usual"] = 170_000, 175_000
         check("cross-check rows written", tracker.record_checks(
             con, ["Item 3", "Item 3", "Nothing"], {"Item 3": p}, t0 + timedelta(days=7)), 1)
@@ -392,6 +401,12 @@ def main():
               [(r["day"], r["value"], r["priced"]) for r in series],
               [("2026-12-30", 900_000, 1), ("2026-12-31", 1_800_000, 2)])
         check("cost: flip price paid only", series[-1]["cost"], 500_000)
+        items_ids = [{**i, "id": n} for n, i in enumerate(items, 1)]
+        row = tracker.record_value(con, items_ids, {"A": {"typical": 1_100_000},
+                                                    "B": {"typical": 700_000}}, day2,
+                                   sale={1: 1_000_000})
+        check("value at List at, worth kept", (row["value"], row["worth"]),
+              (1_700_000, 1_800_000))
         market.save(con, {"A": {"typical": 1, "cheapest": 2}}, day1, source=market.MESOS)
         market.save(con, {"A": market.from_mesowatch({"slug": "a", "market":
                     {"typical": 5}})}, day1)

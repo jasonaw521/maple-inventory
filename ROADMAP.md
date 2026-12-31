@@ -233,3 +233,7 @@ friends), packaging, CSV export (trivial, any time). Cozy Markets source: when t
   shows what you keep each way and the profit vs the price paid / box / drop; the Profit column
   is now the profit at the List at price after the 3% shop fee (Value when there's no List at).
   Mark sold asks shop or trade, and realised profit uses that fee (`sold_via`).
+- **Ask yesterday + inventory at List at (Dec 31):** a Market now column with the last lowest
+  ask logged yesterday (today's change on hover). Inventory totals and Value over time now count
+  each item at its List at price (non-outlier lowest ask playbook; worth when there's none),
+  with what you keep after the 3% fee and the worth total alongside (`value_history.worth`).
