@@ -1844,6 +1844,16 @@ def remove_token(state):
     state["widgets"]["token_status"].setText(token_status_text(state))
 
 
+def age_item(minutes):
+    """'5 min ago' / '2 h ago', sorting by the minutes."""
+    cell = NumberCell("" if minutes is None else f"{minutes / 60:.0f} h ago" if minutes >= 60
+                      else f"{minutes:.0f} min ago")
+    cell.setFlags(cell.flags() & ~Qt.ItemIsEditable)
+    if minutes is not None:
+        cell.setData(SORT_ROLE, float(minutes))
+    return cell
+
+
 def show_listings(state, item=None):
     """Current Free Market listings for the selected item (mesos.watch, one call;
     shown only, never stored)."""
@@ -1900,11 +1910,9 @@ def show_listings(state, item=None):
     table.setEditTriggers(QAbstractItemView.NoEditTriggers)
     for r, row in enumerate(rows):
         age = tracker.age_minutes(row)
-        hours = None if age is None else age / 60
         values = [number_item(row["price"]), number_item(row["channel"]), number_item(row["room"]),
                   text_item(row["title"]), text_item(row["owner"]),
-                  text_item("" if hours is None else f"{hours:.0f} h ago" if hours >= 1
-                            else f"{hours * 60:.0f} min ago")]
+                  age_item(age)]
         flagged = cozy.scammer(state.get("cozy") or {}, row.get("owner"))
         if flagged:
             colour = theme.BAD if flagged.get("level") == "scam" else theme.WARN
@@ -1928,7 +1936,11 @@ def show_listings(state, item=None):
                 cell.setToolTip(f"Not seen in the last {tracker.FRESH_MINUTES} min: probably "
                                 "sold, so it doesn't set the price.")
                 cell.setForeground(QBrush(QColor(theme.MUTED)))
+    table.setSortingEnabled(True)          # click a header to sort; filled first, so rows stay put
+    table.sortItems(0, Qt.AscendingOrder)
     table.resizeColumnsToContents()
+    for c in range(table.columnCount()):          # room for the sort arrow
+        table.setColumnWidth(c, table.columnWidth(c) + 18)
     layout.addWidget(table)
     buttons = QDialogButtonBox(QDialogButtonBox.Close)
     buttons.rejected.connect(dialog.reject)
