@@ -229,3 +229,7 @@ friends), packaging, CSV export (trivial, any time). Cozy Markets source: when t
 - **Profit vs From (Dec 31):** Profit only when a price paid is typed (sale less the 3% shop fee,
   less the price paid; the fee also applies to totals). Up front, a From column shows the box
   ("Holiday MFC") with profit vs one box price on hover, "Drop" for non-NX items, or "Bought".
+- **Fees in the List at profit (Dec 31):** shop 3%, trade to a player 5%. List at's tooltip
+  shows what you keep each way and the profit vs the price paid / box / drop; the Profit column
+  is now the profit at the List at price after the 3% shop fee (Value when there's no List at).
+  Mark sold asks shop or trade, and realised profit uses that fee (`sold_via`).

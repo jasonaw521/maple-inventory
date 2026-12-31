@@ -392,10 +392,37 @@ def fresh_ladder(state, name):
     return result if time.time() - at < LADDER_KEEP_MINUTES * 60 else None
 
 
-def list_at_item(price, ladder=None):
+def list_advice(price, ladder=None):
+    """The suggested listing: the playbook from live listings when fetched recently
+    (ladder), else from the prices call."""
+    return ladder or tracker.sell_advice(price)
+
+
+def fees_text(item, value):
+    """What a sale at this price keeps after each fee, and the profit against the price
+    paid / box / drop (portfolio.at_price)."""
+    if value is None:
+        return ""
+    info = portfolio.at_price(item, value)
+    (shop, shop_p), (trade, trade_p) = info["shop"], info["trade"]
+    lines = [f"At {value:,.0f} you keep {shop:,.0f} in the shop "
+             f"({portfolio.fee_text('shop')}) or {trade:,.0f} traded to a player "
+             f"({portfolio.fee_text('trade')})."]
+    what = {"price paid": "the price paid", "box": "the box", "drop": "a drop (cost 0)"}
+    if shop_p is None:
+        lines.append("Profit: no box price yet (Boxes tab).")
+    else:
+        cost = "" if info["what"] == "drop" else f" {info['cost']:,.0f}"
+        lines.append(f"Profit vs {what[info['what']]}{cost}: {shop_p:+,.0f} shop, "
+                     f"{trade_p:+,.0f} trade.")
+    return "\n".join(lines)
+
+
+def list_at_item(price, ladder=None, item=None):
     """List at: the playbook from live listings when they were fetched recently
-    (ladder), else from the prices call. The text says which case applied."""
-    advice = ladder or tracker.sell_advice(price)
+    (ladder), else from the prices call. The text says which case applied; the
+    tooltip shows what you keep after the 3% shop / 5% trade fee and the profit."""
+    advice = list_advice(price, ladder)
     value = advice.get("list_at")
     cell = number_item(value)
     case = CASE_WORDS.get(advice.get("case"), "")
@@ -406,6 +433,8 @@ def list_at_item(price, ladder=None):
         tip += "\nFrom live listings (mesos.watch)."
     else:
         tip += "\nFrom the prices call; open Listings for the fresh ladder."
+    if item is not None and value is not None:
+        tip += "\n\n" + fees_text(item, value)
     cell.setToolTip(tip)
     if ladder and advice.get("ladder", {}).get("outliers"):
         cell.setForeground(QBrush(QColor(theme.WARN)))
@@ -778,13 +807,17 @@ def refresh_items(state):
             icon.setData(Qt.UserRole + 1, [i["id"]])
             table.setItem(r, 0, icon)
             price = prices.get(i["name"])
-            amount, kind = portfolio.paid_profit(i, prices)
+            ladder = fresh_ladder(state, i["name"])
+            list_at = (list_advice(price, ladder).get("list_at")
+                       if i["status"] == "owned" else None)
+            i["list_at"] = list_at
+            amount, kind = portfolio.paid_profit(i, prices, sale=list_at)
             cells = {
                 "Name": text_item(i["name"]),
                 "Tab": text_item(i["tab"]),
                 "Type": text_item(portfolio.slot_type(i["game_id"])),
                 "Lowest ask": number_item((price or {}).get("cheapest")),
-                "List at": (list_at_item(price, fresh_ladder(state, i["name"]))
+                "List at": (list_at_item(price, ladder, i)
                             if i["status"] == "owned" else text_item("")),
                 "vs worth": vs_worth_item(price),
                 "1d": change1_item(price),
@@ -904,10 +937,15 @@ def from_item(item, summary, prices, names):
                      + (f", plus {info['extra']} extra box(es) shared by worth"
                         if info.get("extra") else ""))
         if item.get("box_cost") is not None:
-            amount, how = portfolio.profit(item, prices, paid=item["box_cost"])
+            amount, how = portfolio.profit(item, prices, paid=item["box_cost"],
+                                           sale=item.get("list_at"))
             if amount is not None:
+                sale = ("the List at price" if item.get("list_at") is not None
+                        and item.get("status") == "owned" else "sale")
                 lines.append(f"{how.capitalize()} profit vs the box: {amount:+,.0f} "
-                             f"(sale less the 3% fee, less {item['box_cost']:,.0f})")
+                             f"({sale} less the 3% shop fee, less {item['box_cost']:,.0f})")
+                if item.get("status") == "owned" and item.get("list_at") is not None:
+                    lines.append(fees_text(item, item["list_at"]))
         else:
             lines.append("No box price yet: type a cost or stamps in the Boxes tab.")
     elif kind == "nx":
@@ -925,8 +963,15 @@ def profit_tip(item, kind):
     if not kind:
         return ("Only with a price paid (type it in Price paid). Box items: hover From for "
                 "profit vs the box.")
-    return (f"{kind.capitalize()} profit: sale less the 3% shop fee, less the price paid "
-            f"{item['price_paid']:,.0f}.")
+    if kind == "realised":
+        via = item.get("sold_via") or "shop"
+        return (f"Realised profit: sold for {item['sold_price']:,.0f} less the "
+                f"{portfolio.fee_text(via)}, less the price paid {item['price_paid']:,.0f}.")
+    if item.get("list_at") is not None:
+        return ("Profit if it sells at the List at price in the shop (3% fee), less the "
+                f"price paid {item['price_paid']:,.0f}.\n" + fees_text(item, item["list_at"]))
+    return (f"Unrealised profit: Value less the 3% shop fee, less the price paid "
+            f"{item['price_paid']:,.0f} (no List at price yet).")
 
 
 def totals_text(state):
@@ -2017,7 +2062,11 @@ def show_listings(state, item=None):
         f"Worth {portfolio.short_mesos(worth) or '?'} ({portfolio.value_label(price) or 'no price'})"
         + (f", {price['sales_30d']:,} sales in 30 days" if price.get("sales_30d") else "")
         + ". Live from mesos.watch; only a price summary is kept, no sellers."))
-    advice = QLabel(play["text"])
+    kept = ""
+    if play.get("list_at") is not None:
+        costed = with_box_costs(state, [dict(item)])[0]
+        kept = " " + fees_text(costed, play["list_at"]).replace("\n", " ")
+    advice = QLabel(play["text"] + kept)
     advice.setWordWrap(True)
     advice.setStyleSheet(f"color: {theme.WARN if play['ladder']['outliers'] else theme.ACCENT};")
     layout.addWidget(advice)
@@ -2105,8 +2154,8 @@ def mark_selected(state, status):
         while True:
             text, ok = QInputDialog.getText(
                 state["window"], "Mark sold",
-                f"Mark {len(ids)} item(s) as sold.\n\nSale price per item in mesos, the shop price "
-                "before the 3% fee (optional, e.g. 2.5m or 95k). Used for profit made:")
+                f"Mark {len(ids)} item(s) as sold.\n\nSale price per item in mesos, before the "
+                "fee (optional, e.g. 2.5m or 95k). Used for profit made:")
             if not ok:
                 return
             try:
@@ -2116,7 +2165,14 @@ def mark_selected(state, status):
                 QMessageBox.warning(state["window"], "Not a price",
                                     "Type a number like 2500000, 2.5m or 95k (or leave it empty).")
     rung = None
+    via = "shop"
     if status == "sold":
+        ways = ["Shop (3% fee)", "Trade to a player (5% fee)"]
+        choice, ok = QInputDialog.getItem(state["window"], "Mark sold", "How was it sold?",
+                                          ways, 0, False)
+        if not ok:
+            return
+        via = "trade" if choice == ways[1] else "shop"
         rungs = ["Don't remember", "Lowest", "Top 3", "Top 5", "Other"]
         choice, ok = QInputDialog.getItem(
             state["window"], "Mark sold", "Where was it listed? (helps learn which pricing "
@@ -2130,7 +2186,7 @@ def mark_selected(state, status):
         return
     for item_id in ids:
         if status == "sold":
-            db.mark_sold(state["con"], item_id, price, reason or status, rung)
+            db.mark_sold(state["con"], item_id, price, reason or status, rung, via)
         else:
             db.set_status(state["con"], item_id, status, reason or status)
     refresh_items(state)

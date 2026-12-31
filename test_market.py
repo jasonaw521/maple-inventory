@@ -84,6 +84,19 @@ def main():
           (440_000, "unrealised"))
     check("a price paid counts even on a pure item", portfolio.paid_profit(
         {**pure, "price_paid": 1_000_000}, prices), (940_000, "unrealised"))
+    check("trade fee 5%", portfolio.net(1_000_000, "trade"), 950_000)
+    check("sold by trade: 100k less 5% less 80k",
+          portfolio.profit({**sold, "sold_via": "trade"}, prices), (15_000, "realised"))
+    check("Profit at the List at price, shop fee",
+          portfolio.paid_profit(flip, prices, sale=1_800_000), (246_000, "unrealised"))
+    at = portfolio.at_price(flip, 1_800_000)
+    check("at price: shop keep / profit", at["shop"], (1_746_000, 246_000))
+    check("at price: trade keep / profit", at["trade"], (1_710_000, 210_000))
+    check("at price: drop costs 0", portfolio.at_price(pure, 100_000)["trade"], (95_000, 95_000))
+    check("at price: box without a price", portfolio.at_price(
+        {**pure, "box_id": 2}, 100_000)["shop"], (97_000, None))
+    check("at price: box cost", portfolio.at_price(
+        {**pure, "box_id": 2, "box_cost": 50_000}, 100_000)["shop"], (97_000, 47_000))
     names = {"by_name": {"Santa Beard": [{"id": 1012000, "source": "cash"}],
                          "Brown Skullcap": [{"id": 1002000, "source": "items"}]}}
     check("From: price paid", portfolio.origin({"price_paid": 5}), ("Bought", "paid"))
@@ -525,6 +538,10 @@ def main():
         item = {i["id"]: i for i in db.list_items(con, show_removed=True)}[1]
         check("sold with price", (item["status"], item["sold_price"]), ("sold", 2_100_000))
         check("...and the rung it was listed on", item["listed_rung"], "top 3")
+        check("...sold in the shop by default", item["sold_via"], "shop")
+        db.mark_sold(con, 1, 2_100_000, "traded", via="trade")
+        item = {i["id"]: i for i in db.list_items(con, show_removed=True)}[1]
+        check("...or by trade", item["sold_via"], "trade")
         db.set_box(con, [2], 7)
         check("item linked to a box", db.list_items(con)[0]["box_id"], 7)
         box_cols = {r["name"] for r in con.execute("PRAGMA table_info(boxes)")}

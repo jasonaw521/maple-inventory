@@ -109,35 +109,63 @@ def value(item, prices):
 
 
 SHOP_FEE = 0.03          # the shop keeps 3% of each sale (Jason, Dec 31)
+TRADE_FEE = 0.05         # a trade to another player costs 5% (Jason, Dec 31)
+FEES = {"shop": SHOP_FEE, "trade": TRADE_FEE}
 
 
-def net(amount):
-    """What you keep from a shop sale at this price (after the 3% fee)."""
-    return None if amount is None else amount * (1 - SHOP_FEE)
+def net(amount, via="shop"):
+    """What you keep from a sale at this price after the fee: "shop" 3%, "trade" 5%."""
+    return None if amount is None else amount * (1 - FEES.get(via or "shop", SHOP_FEE))
 
 
-def profit(item, prices, paid=None):
+def fee_text(via="shop"):
+    return f"{FEES.get(via or 'shop', SHOP_FEE) * 100:.0f}% {via or 'shop'} fee"
+
+
+def profit(item, prices, paid=None, sale=None):
     """(amount, "realised" / "unrealised") or (None, "") when it can't be worked out:
-    the sale (sold price, or Value for owned items) less the 3% shop fee, less the cost
-    (`cost(item)` unless paid is given)."""
+    the sale less its fee (3% shop, 5% for a sold item marked "trade"), less the cost
+    (`cost(item)` unless paid is given). Owned items sell at `sale` (the suggested
+    List at) when given, else at Value."""
     paid = cost(item) if paid is None else paid
     if item.get("status") == "sold":
         if item.get("sold_price") is None or paid is None:
             return None, ""
-        return net(item["sold_price"]) - paid, "realised"
-    now = value(item, prices)
+        return net(item["sold_price"], item.get("sold_via")) - paid, "realised"
+    now = value(item, prices) if sale is None else sale
     if now is None or paid is None:
         return None, ""
     return net(now) - paid, "unrealised"
 
 
-def paid_profit(item, prices):
+def paid_profit(item, prices, sale=None):
     """Profit against a price paid that was typed in (the Profit column): sale less
-    the 3% fee less the price paid. (None, "") when no price paid is entered: then
+    the fee less the price paid. (None, "") when no price paid is entered: then
     the item came from a box or a drop, shown in the From column instead."""
     if item.get("price_paid") is None:
         return None, ""
-    return profit(item, prices, paid=item["price_paid"])
+    return profit(item, prices, paid=item["price_paid"], sale=sale)
+
+
+def sale_cost(item):
+    """(cost, what) to set a sale against: the price paid, else the box cost, else 0
+    for a drop. (None, "box") when a box item has no box price yet."""
+    if item.get("price_paid") is not None:
+        return item["price_paid"], "price paid"
+    if item.get("box_id"):
+        return item.get("box_cost"), "box"
+    return 0, "drop"
+
+
+def at_price(item, price):
+    """What selling at this price leaves, both ways: {"shop": (kept, profit),
+    "trade": (kept, profit), "cost", "what"}. Profit is None without a cost."""
+    paid, what = sale_cost(item)
+    out = {"cost": paid, "what": what}
+    for via in FEES:
+        kept = net(price, via)
+        out[via] = (kept, None if kept is None or paid is None else kept - paid)
+    return out
 
 
 def is_nx(item, names=None):

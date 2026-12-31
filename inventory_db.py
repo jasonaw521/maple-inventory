@@ -27,7 +27,8 @@ DETAIL_FIELDS = EDITABLE + ("category",)       # a copy with any of these set is
 NEW_ITEM_COLUMNS = {"game_id": "INTEGER", "category": "TEXT", "tags": "TEXT",
                     "sold_price": "REAL", "sold_at": "TEXT",
                     "box_id": "INTEGER",          # the box (case) it came out of
-                    "listed_rung": "TEXT"}        # where it was listed when sold: lowest / top 3 ...
+                    "listed_rung": "TEXT",        # where it was listed when sold: lowest / top 3 ...
+                    "sold_via": "TEXT"}           # "shop" (3% fee) or "trade" (5% fee)
 NEW_BOX_COLUMNS = {"market_name": "TEXT",         # the box as a tradable item, for its price
                    "opened": "INTEGER",           # how many of these boxes were opened
                    "stamps": "REAL"}              # cost in Aurora Stamps (Aurora crate: 20)
@@ -516,13 +517,15 @@ def set_category(con, item_ids, category):
     return changed
 
 
-def mark_sold(con, item_id, price, reason, rung=None):
-    """Sold, with the sale price (mesos, or None if not given) for realised profit, and
-    optionally where it was listed (lowest / top 3 / top 5 / other) for the model."""
+def mark_sold(con, item_id, price, reason, rung=None, via="shop"):
+    """Sold, with the sale price (mesos, or None if not given) for realised profit,
+    optionally where it was listed (lowest / top 3 / top 5 / other) for the model, and
+    how: "shop" (3% fee) or "trade" to a player (5% fee)."""
     with con:
         con.execute("UPDATE items SET status = 'sold', sold_price = ?, sold_at = ?, "
-                    "listed_rung = ? WHERE id = ?", (price, now_text(), rung, item_id))
-        detail = reason + (f" (sold for {price:,.0f})" if price is not None else "")
+                    "listed_rung = ?, sold_via = ? WHERE id = ?",
+                    (price, now_text(), rung, via, item_id))
+        detail = reason + (f" ({via}, sold for {price:,.0f})" if price is not None else "")
         con.execute("INSERT INTO history (item_id, at, event, detail) VALUES (?, ?, 'sold', ?)",
                     (item_id, now_text(), detail))
 
