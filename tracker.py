@@ -252,7 +252,7 @@ def undercut(price):
 HIGH_PLACE = 5          # List high: at most this many listings from the lowest
 
 
-def list_high(rows, price, season_days=None, season=""):
+def list_high(rows, price):
     """Listing above the lowest, betting a rising price keeps rising: just under the
     5th cheapest listing, so at most 4 cheaper listings sell before yours.
     rows: current listings, cheapest first (market.listings). Returns {"list_at",
@@ -275,10 +275,6 @@ def list_high(rows, price, season_days=None, season=""):
              + f" That's {(target / lowest - 1) * 100:.0f}% over List at, if the price keeps "
              "rising; drop to the lowest if cheaper listings keep appearing."]
     warning = False
-    if season_days is not None and season_days <= 14:
-        warning = True
-        lines.append(f"Careful: {season} items usually drop "
-                     + (f"in {season_days} days." if season_days >= 0 else "already (season over)."))
     if sales is not None and sales < 30:
         warning = True
         lines.append("Few sales: listing above the lowest may not sell at all.")

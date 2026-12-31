@@ -1,6 +1,14 @@
 # Pricing plan v1: which number comes from where, then a model for actions
 
-Status: **proposal, waiting for the user's OK** (Dec 31, 2026).
+Status: **proposal, waiting for the user's OK** (Dec 31, 2026). Revised the same day: **no
+seasons** (see below).
+
+## No seasons (the user's call, Dec 31)
+With palette recolours, holiday-themed items are reused all year: Santa Girl Overall sells
+because it is the only short monotone dress, not because it's Christmas. So no rule, warning or
+column guesses a "season" from an item's name. Removed from the app on Dec 31 (Season column,
+"season ends soon" Sell now, the List high season warning). If the calendar matters, the
+model learns it from the data.
 
 ## Why
 In the live app, one row mixes four kinds of number without saying so. Example, Santa Girl Overall:
@@ -35,8 +43,8 @@ Chart (Cozy's 30-day history). The row is hard to read, and Trend and Action res
 4. **"vs worth" replaces the premium idea:** lowest ask 250k against a 225k worth = +11%. That
    is the "is now a good moment to sell?" signal.
 5. **Action rules v2** (interim, until the model is ready), all explained in the tooltip:
-   - **Sell now:** sells easily, and either asks are well above worth (vs worth >= +10%) while
-     the 7d trend is up, or the item's season ends within 14 days.
+   - **Sell now:** sells easily, asks are well above worth (vs worth >= +10%) and the 7d trend
+     is up.
    - **Watch:** 7d trend <= -10% (falling).
    - **Hold:** everything else (several copies are fine, as decided Dec 30).
    - **Buy zone** (watchlist only): lowest ask <= worth -15% and not falling.
@@ -60,8 +68,9 @@ Chart (Cozy's 30-day history). The row is hard to read, and Trend and Action res
 - **What it predicts:** each item's change in worth over the next 7 days (and the chance it
   drops more than 10%). Actions follow from that: a predicted drop means Sell now, a rise
   means Hold, and for the watchlist a dip that should recover means Buy.
-- **Inputs:** 1d / 7d / 30d trend, vs worth, supply, weekly sales, listings change, season and
-  days to its end, item type, events in the window, and the gap between Cozy and mesos.watch.
+- **Inputs:** 1d / 7d / 30d trend, vs worth, supply, weekly sales, listings change, item type,
+  day of week / month, events in the window, and the gap between Cozy and mesos.watch. No
+  hand-made seasons; a recurring calendar effect has to show up in the data to count.
 - **Method:** start small and explainable: a regularised linear model, then gradient-boosted
   trees (scikit-learn, free) if they beat it. Walk-forward backtest (train on past weeks, test
   on the next) against rules v2 and "always hold".
@@ -94,7 +103,8 @@ Chart (Cozy's 30-day history). The row is hard to read, and Trend and Action res
 ## Decisions for the user
 1. Go ahead with Part A as written (columns, Cozy trend, vs worth, rules v2)?
 2. Start Part B's whole-market snapshots now (local only)?
-3. Anything in rules v2 to change before it ships (thresholds, Buy zone on the watchlist)?
+3. Anything in rules v2 to change before it ships (10% / 15% thresholds, Buy zone on the
+   watchlist)?
 
 ## Next Session Start Here
 - If approved: build Part A in app.py / portfolio.py (Action rules v2 in `portfolio.action`,

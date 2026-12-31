@@ -147,6 +147,10 @@ $0 for everything above except the optional code signing (~$10/month or more).
   window and taskbar icon `assets/mims_icon.ico` (chest at 16-32 px). Chart colours
   re-validated on the new panel (all checks pass).
 
+- **No seasons (the user's call):** holiday-themed items get reused all year with palette
+  recolours, so the season guesser, the Season column, "season ends soon" Sell now and the List
+  high season warning are removed. Plan: PRICING-PLAN.md (waiting for OK).
+
 ### Next for prices: compare the two 7-day figures, then a better model
 Once the mesos.watch 7-day exists (about 7 days of daily updates, so around Jan 7), compare it
 with Cozy's from `value_checks`: how far apart they are, which one leads, and which better

@@ -182,52 +182,9 @@ def slot_type(game_id):
     return {2: "Use", 3: "Set-up", 4: "Etc", 5: "Cash"}.get(game_id // 1000000, "")
 
 
-# ---------- Seasons ----------
-# name words -> season; "ends" = month, day when its items usually start to drop.
-SEASONS = {
-    "Winter holidays": {"words": ("christmas", "santa", "xmas", "snowman", "snow", "rudolph",
-                                  "reindeer", "padded", "knitted", "winter", "mitten",
-                                  "earmuff", "holiday", "gingerbread"), "ends": (1, 10)},
-    "Valentine": {"words": ("valentine", "cupid", "heartbreaker", "love"), "ends": (2, 15)},
-    "Easter": {"words": ("easter", "bunny", "egg"), "ends": (4, 25)},
-    "Summer": {"words": ("summer", "beach", "swim", "surf", "tropical", "bikini"),
-               "ends": (9, 1)},
-    "Halloween": {"words": ("halloween", "pumpkin", "ghost", "witch", "zombie", "skull",
-                            "jack-o"), "ends": (11, 3)},
-}
-SEASON_WARN_BEFORE, SEASON_WARN_AFTER = 21, 10     # days around "ends" to warn
-
-
-def season_of(item):
-    """(season, "tag" / "guess" / ""): a season typed in Tags wins over a guess
-    from the item name."""
-    tags = [t.strip().lower() for t in (item.get("tags") or "").split(",") if t.strip()]
-    for season in SEASONS:
-        if season.lower() in tags or season.split()[0].lower() in tags:
-            return season, "tag"
-    if "no season" in tags:
-        return "", ""
-    words = item.get("name", "").lower().replace("-", " ").split()
-    for season, info in SEASONS.items():
-        if any(w in words or (" " in w and w in item.get("name", "").lower())
-               for w in info["words"]):
-            return season, "guess"
-    return "", ""
-
-
-def season_ending(season, today=None):
-    """Days until the season's usual drop (negative = days since), if within the
-    warning window, else None."""
-    if not season:
-        return None
-    today = (today or datetime.now()).date()
-    month, day = SEASONS[season]["ends"]
-    best = None
-    for year in (today.year - 1, today.year, today.year + 1):
-        delta = (datetime(year, month, day).date() - today).days
-        if -SEASON_WARN_AFTER <= delta <= SEASON_WARN_BEFORE:
-            best = delta if best is None or abs(delta) < abs(best) else best
-    return best
+# No seasons (Jason, Dec 31): with palette recolours, holiday-themed items are reused all
+# year (Santa Girl Overall is popular as the only short monotone dress), so a holiday name
+# says nothing about when an item drops. Any calendar effect is left to the model to learn.
 
 
 # ---------- Action (sell now / watch / hold) ----------
@@ -256,8 +213,6 @@ def action(item, price, copies, today=None):
         return "", "no market price"
     reasons = []
     move = momentum(price)
-    season, _ = season_of(item)
-    ending = season_ending(season, today)
     easy = liquid(price)
     if price.get("premium") is not None:
         reasons.append(f"cheapest listing {price['premium']:+.0f}% vs 30-day typical")
@@ -265,13 +220,10 @@ def action(item, price, copies, today=None):
         reasons.append(f"{price['trend7d']:+.0f}% in 7 days")
     if price.get("sales_30d") is not None:
         reasons.append(f"{price['sales_30d']:,} sales in 30 days")
-    if ending is not None:
-        reasons.append(f"{season} items usually drop " +
-                       (f"in {ending} days" if ending >= 0 else f"(since {-ending} days)"))
     if copies > 1:
         reasons.append(f"{copies} copies")
     hot = move is not None and move >= HOT_MOVE
-    if easy and (hot or ending is not None):
+    if easy and hot:
         return "Sell now", "; ".join(reasons)
     if move is not None and move <= FALLING_TREND:
         return "Watch", "; ".join(reasons + ["falling: sell soon or wait for a rebound"])

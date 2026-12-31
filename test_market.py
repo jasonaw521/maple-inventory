@@ -102,9 +102,9 @@ def main():
     check("just under the 5th cheapest, 4 ahead", (high["list_at"], high["ahead"], high["under"]),
           (308_000, 4, 4))
     check("wait at the 30-day pace", tracker.supply_text(high["hours"]), "44 min")
-    check("no warning for a busy, non-seasonal item", high["warning"], False)
-    check("season ending soon: warning",
-          tracker.list_high(asks, santa, 11, "Winter holidays")["warning"], True)
+    check("no warning for a busy item", high["warning"], False)
+    check("thin market: warning", tracker.list_high(asks, {**santa, "sales_30d": 5})["warning"],
+          True)
     check("fewer than 5 listings: under the last", tracker.list_high(asks[:3], santa)["list_at"],
           288_000)
     check("one listing: no hint", tracker.list_high(asks[:1], santa), {})
@@ -264,23 +264,12 @@ def main():
               (True, "mesos.watch"))
         con.close()
 
-    print("Type, season and action:")
+    print("Type and action:")
     check("hat id", portfolio.slot_type(1007145), "Hat")
     check("overall id", portfolio.slot_type(1057179), "Overall")
     check("shoes id", portfolio.slot_type(1077059), "Shoes")
     check("no id", portfolio.slot_type(None), "")
-    check("Santa Girl Overall: winter guess",
-          portfolio.season_of({"name": "Santa Girl Overall"}), ("Winter holidays", "guess"))
-    check("tag wins", portfolio.season_of({"name": "Santa Beard", "tags": "valentine"}),
-          ("Valentine", "tag"))
-    check("'no season' tag", portfolio.season_of({"name": "Santa Beard", "tags": "no season"}),
-          ("", ""))
-    check("Black Cat Beanie: no season", portfolio.season_of({"name": "Black Cat Beanie"}),
-          ("", ""))
     dec30 = datetime(2026, 12, 30)
-    check("winter ends in 11 days (Jan 10)",
-          portfolio.season_ending("Winter holidays", dec30), 11)
-    check("summer not near", portfolio.season_ending("Summer", dec30), None)
     owned = {"name": "Black Cat Beanie", "status": "owned", "category": "pure"}
     hot = {"typical": 163_000, "premium": 44, "sales_30d": 3827}
     check("asking +44%, sells easily: Sell now",
@@ -291,8 +280,8 @@ def main():
     check("steady, 1 copy: Hold", portfolio.action(owned, calm, 1, dec30)[0], "Hold")
     check("falling: Watch", portfolio.action(owned, {**calm, "premium": -20}, 1, dec30)[0],
           "Watch")
-    check("winter item near season end: Sell now", portfolio.action(
-        {**owned, "name": "Snowman Padded Jacket"}, calm, 1, dec30)[0], "Sell now")
+    check("holiday name is no reason to sell (no seasons)", portfolio.action(
+        {**owned, "name": "Snowman Padded Jacket"}, calm, 1, dec30)[0], "Hold")
     check("thin market: Hold with a note", portfolio.action(
         owned, {**hot, "sales_30d": 4}, 1, dec30), ("Hold",
         "cheapest listing +44% vs 30-day typical; 4 sales in 30 days; "

@@ -52,7 +52,7 @@ HERE = Path(__file__).resolve().parent
 LOG_FILE = HERE / "app.log"
 ITEM_COLUMNS = ["", "Name", "Tab", "Type", "Category", "Value", "Value from", "Cozy", "Lowest ask", "List at",
                 "Supply", "Trend", "Chart", "Action",
-                "Profit", "Price paid", "Days held", "Season", "Flags", "Status", "Date acquired",
+                "Profit", "Price paid", "Days held", "Flags", "Status", "Date acquired",
                 "Source", "Tags", "Notes", "First seen", "Last seen", "In list"]
 COL = {name: i for i, name in enumerate(ITEM_COLUMNS)}
 EDIT_FIELDS = {COL["Price paid"]: "price_paid", COL["Date acquired"]: "acquired",
@@ -60,7 +60,7 @@ EDIT_FIELDS = {COL["Price paid"]: "price_paid", COL["Date acquired"]: "acquired"
 GROUP_COLUMNS = ["", "Name", "Tab", "Type", "Category", "Count", "Value each", "Value from",
                  "Cozy",
                  "Total value",
-                 "Lowest ask", "Trend", "Chart", "Action", "Season", "Total paid", "Flags", "In list"]
+                 "Lowest ask", "Trend", "Chart", "Action", "Total paid", "Flags", "In list"]
 GCOL = {name: i for i, name in enumerate(GROUP_COLUMNS)}
 CATEGORY_FILTERS = ["All categories"] + list(portfolio.CATEGORIES.values()) + ["No category"]
 PRICE_REFRESH_MS = 15 * 60 * 1000       # mesos.watch: one batched call per 15 min at most;
@@ -71,7 +71,7 @@ ACTION_COLOURS = {"Sell now": theme.GOOD, "Watch": theme.WARN,
 HIDDEN_BY_DEFAULT = {
     "items": ["Tab", "Supply", "Days held", "Status", "Date acquired", "Source", "Tags", "Notes",
               "First seen", "Last seen", "In list"],
-    "groups": ["Tab", "Season", "In list"]}
+    "groups": ["Tab", "In list"]}
 TICK_MS = 50
 LISTED_MARK = "\u2713"          # check mark: name is in the item list
 UNLISTED_MARK = "?"             # not in the list: new item, or a misread to check
@@ -384,24 +384,6 @@ def action_item(label, reason):
     return cell
 
 
-def season_item(item):
-    season, how = portfolio.season_of(item)
-    cell = text_item(season)
-    if how == "guess":
-        font = QFont()
-        font.setItalic(True)
-        cell.setFont(font)
-        cell.setToolTip("Guessed from the name. Type the season (or 'no season') in Tags to "
-                        "set it.")
-    days = portfolio.season_ending(season)
-    if days is not None:
-        cell.setForeground(QBrush(QColor(theme.WARN)))
-        cell.setToolTip((cell.toolTip() + "\n" if cell.toolTip() else "") +
-                        (f"Season items usually drop in {days} days." if days >= 0 else
-                         f"Season ended {-days} days ago: prices usually drop."))
-    return cell
-
-
 def item_action(item, price, copies):
     """Zone from the own 7-day log if there is one, else today's action."""
     zone, why = market.signal(price) if item.get("status") == "owned" else ("", "")
@@ -664,7 +646,6 @@ def refresh_items(state):
             table.setItem(r, GCOL["Cozy"], cozy_item(cozy_rows.get(name), cache))
             table.setItem(r, GCOL["Action"], action_item(*item_action(
                 g["first"], price, copies.get(name, 1))))
-            table.setItem(r, GCOL["Season"], season_item(g["first"]))
             table.setItem(r, GCOL["Total paid"], number_item(g["paid"] or None))
             table.setItem(r, GCOL["Flags"], flags_item(g["flags"]))
             table.setItem(r, GCOL["In list"], mark_item(g["mark"]))
@@ -689,7 +670,6 @@ def refresh_items(state):
                 "List at": list_at_item(price) if i["status"] == "owned" else text_item(""),
                 "Supply": supply_item(price),
                 "Action": action_item(*item_action(i, price, copies.get(i["name"], 1))),
-                "Season": season_item(i),
                 "Category": category_item(i["category"], portfolio.suggest_category(i)),
                 "Value": price_item(price, portfolio.value(i, prices)),
                 "Value from": value_source_item(price),
@@ -1597,8 +1577,7 @@ def show_listings(state, item=None):
     advice = QLabel(tracker.sell_advice(price)["text"])
     advice.setWordWrap(True)
     layout.addWidget(advice)
-    season, _ = portfolio.season_of(item)
-    high = tracker.list_high(rows, price, portfolio.season_ending(season), season)
+    high = tracker.list_high(rows, price)
     if high.get("text"):
         hint = QLabel(high["text"])
         hint.setWordWrap(True)
@@ -2436,12 +2415,10 @@ def build_window(state):
         "items in one call (30-day typical, sales, listings, cheapest ask), at most every 15 "
         "min. MesoWatch's free API adds the 7-day trend and item links (each item at most every "
         "4 h). Only items you own; one snapshot a day is kept on this PC as your own price log "
-        "(never shared). <b>Action</b>: <i>Sell now</i> (asking well above usual, or its season "
-        "is ending, and it sells easily), <i>Watch</i> "
+        "(never shared). <b>Action</b>: <i>Sell now</i> (asking well above usual and it sells "
+        "easily), <i>Watch</i> "
         "(falling), <i>Hold</i>; after 7 logged days, <i>Sell / Buy zone</i>. Hover a cell for "
-        "the reasons. <b>Listings</b> shows the current Free Market listings for one item. "
-        "<b>Season</b> is guessed from the name (italic); type a season or 'no season' in Tags "
-        "to set it.</p>"
+        "the reasons. <b>Listings</b> shows the current Free Market listings for one item.</p>"
         f"<p><small>{item_names.CREDIT}. Prices from mesos.watch (your plan) and MesoWatch "
         "(<a href='https://meso.watch'>meso.watch</a>), used under their terms. Item names are "
         "&copy; Nexon. This app is unofficial "
