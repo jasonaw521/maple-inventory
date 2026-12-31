@@ -49,14 +49,15 @@ import tooltip_reader as tr
 
 HERE = Path(__file__).resolve().parent
 LOG_FILE = HERE / "app.log"
-ITEM_COLUMNS = ["", "Name", "Tab", "Type", "Category", "Value", "Cozy", "Lowest ask", "List at",
+ITEM_COLUMNS = ["", "Name", "Tab", "Type", "Category", "Value", "Value from", "Cozy", "Lowest ask", "List at",
                 "Supply", "Trend", "Chart", "Action",
                 "Profit", "Price paid", "Days held", "Season", "Flags", "Status", "Date acquired",
                 "Source", "Tags", "Notes", "First seen", "Last seen", "In list"]
 COL = {name: i for i, name in enumerate(ITEM_COLUMNS)}
 EDIT_FIELDS = {COL["Price paid"]: "price_paid", COL["Date acquired"]: "acquired",
                COL["Source"]: "source", COL["Tags"]: "tags", COL["Notes"]: "notes"}
-GROUP_COLUMNS = ["", "Name", "Tab", "Type", "Category", "Count", "Value each", "Cozy",
+GROUP_COLUMNS = ["", "Name", "Tab", "Type", "Category", "Count", "Value each", "Value from",
+                 "Cozy",
                  "Total value",
                  "Lowest ask", "Trend", "Chart", "Action", "Season", "Total paid", "Flags", "In list"]
 GCOL = {name: i for i, name in enumerate(GROUP_COLUMNS)}
@@ -467,6 +468,26 @@ def sparkline_pixmap(values):
     return pixmap
 
 
+VALUE_SOURCE_COLOURS = {"Cozy": charts.SERIES[0], "mesos.watch": charts.SERIES[1]}
+
+
+def value_source_item(price):
+    """'Value from' cell: which source and window the Value comes from, in the
+    source's colour, so values can be weighed against real sales."""
+    label = portfolio.value_label(price)
+    cell = text_item(label)
+    if label:
+        colour = next((c for name, c in VALUE_SOURCE_COLOURS.items() if label.startswith(name)),
+                      theme.MUTED)
+        cell.setForeground(QBrush(QColor(colour)))
+        cell.setToolTip({"Cozy 7d": "Cozy Markets: median of its daily usual price over the "
+                                    "last 7 days.",
+                         "mesos.watch 7d": "mesos.watch: median of the daily lowest ask over "
+                                           "the last 7 logged days."}.get(
+            label, "30-day typical price: no 7-day figure for this item yet."))
+    return cell
+
+
 def cozy_item(row, cache):
     """Cozy column: Cozy Markets' usual price (double-click opens its page)."""
     cell = number_item((row or {}).get("usual"))
@@ -612,6 +633,7 @@ def refresh_items(state):
             price = prices.get(name)
             each = portfolio.value(g["first"], prices)
             table.setItem(r, GCOL["Value each"], price_item(price, each))
+            table.setItem(r, GCOL["Value from"], value_source_item(price))
             table.setItem(r, GCOL["Total value"],
                           price_item(price, None if each is None else each * len(g["ids"])))
             table.setItem(r, GCOL["Lowest ask"], number_item((price or {}).get("cheapest")))
@@ -649,6 +671,7 @@ def refresh_items(state):
                 "Season": season_item(i),
                 "Category": category_item(i["category"], portfolio.suggest_category(i)),
                 "Value": price_item(price, portfolio.value(i, prices)),
+                "Value from": value_source_item(price),
                 "Trend": trend_item(price),
                 "Chart": sparkline_item(*item_series(state, i["name"],
                                                      cozy_rows.get(i["name"]))),

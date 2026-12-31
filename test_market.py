@@ -89,6 +89,11 @@ def main():
     check("value: Cozy 7-day first",
           portfolio.value_basis({**santa, "ask7": 250_000, "cozy7": 240_000}),
           (240_000, "Cozy 7-day"))
+    check("labels: Cozy, mesos.watch 7d, 30d by source",
+          [portfolio.value_label(p) for p in ({**santa, "cozy7": 1}, {**santa, "ask7": 1},
+                                              {**santa, "source": "mesos.watch"},
+                                              {**santa, "source": "meso.watch"}, None)],
+          ["Cozy 7d", "mesos.watch 7d", "mesos.watch 30d", "MesoWatch 30d", ""])
 
     print("List high:")
     import tracker

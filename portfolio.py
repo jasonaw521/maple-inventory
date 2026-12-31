@@ -79,6 +79,22 @@ def value_basis(price):
     return price["typical"], "30-day"
 
 
+SOURCE_NAMES = {"mesos.watch": "mesos.watch", "meso.watch": "MesoWatch"}
+
+
+def value_label(price):
+    """Short label of where Value comes from: 'Cozy 7d', 'mesos.watch 7d',
+    'mesos.watch 30d' or 'MesoWatch 30d' ('' without a price)."""
+    _, basis = value_basis(price)
+    if basis == "Cozy 7-day":
+        return "Cozy 7d"
+    if basis == "mesos 7-day":
+        return "mesos.watch 7d"
+    if basis == "30-day":
+        return f"{SOURCE_NAMES.get(price.get('source'), price.get('source') or '?')} 30d"
+    return ""
+
+
 def value(item, prices):
     """Market value of one copy now (mesos), or None: see value_basis."""
     return value_basis(prices.get(item["name"]))[0]

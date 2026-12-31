@@ -133,6 +133,9 @@ $0 for everything above except the optional code signing (~$10/month or more).
   price over its last 7 days (at least 4 priced days). Without it, the mesos.watch 7-day
   (median daily lowest ask, once 7 days are logged), else the 30-day typical. The Value
   tooltip names the basis and shows the mesos.watch 7-day as a cross-check.
+- **"Value from" column** next to Value: "Cozy 7d" (blue), "mesos.watch 7d" (orange), or
+  "<source> 30d" (grey), so each value names its source. With `value_checks` and the sale
+  price from Mark sold, each source can later be scored against the user's real sales.
 - **Cross-check log:** `value_checks` gets one row per owned item per day: Cozy 7-day, Cozy
   usual, mesos.watch 7-day (and how many days it has), 30-day typical, cheapest ask. This is
   the data for the comparison below.
