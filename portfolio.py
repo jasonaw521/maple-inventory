@@ -62,16 +62,16 @@ def undercut(price):
 
 
 def value_basis(price):
-    """(mesos, basis) for one copy. basis "now": the item sells easily (see liquid)
-    and has listings, so it's worth what it would list for today (just under the
-    cheapest ask, the same as List at). Otherwise "typical": the 30-day typical.
-    Jason, Dec 30: a 30-day typical lags fast moves (Santa Girl Overall: typical 165k,
-    cheapest ask 280k, +73% in a week). (None, "") without a price."""
+    """(mesos, basis) for one copy. basis "7-day": the median of the daily lowest
+    ask over the last 7 logged days (market.latest's "ask7"), once 7 days are
+    logged. Until then "30-day": mesos.watch's 30-day typical, which lags fast moves
+    (Jason, Dec 30: Santa Girl Overall 165k typical, 280k cheapest ask, +73% in a
+    week). (None, "") without a price."""
     if not price or price.get("typical") is None:
         return None, ""
-    if price.get("cheapest") and liquid(price):
-        return undercut(price["cheapest"]), "now"
-    return price["typical"], "typical"
+    if price.get("ask7") is not None:
+        return price["ask7"], "7-day"
+    return price["typical"], "30-day"
 
 
 def value(item, prices):

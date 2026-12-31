@@ -228,6 +228,43 @@ def undercut(price):
     return portfolio.undercut(price)
 
 
+HIGH_PLACE = 5          # List high: at most this many listings from the lowest
+
+
+def list_high(rows, price, season_days=None, season=""):
+    """Listing above the lowest, betting a rising price keeps rising: just under the
+    5th cheapest listing, so at most 4 cheaper listings sell before yours.
+    rows: current listings, cheapest first (market.listings). Returns {"list_at",
+    "ahead", "hours", "under" (row index), "warning", "text"}, or {} when there's no
+    room above the lowest (fewer than 2 listings, or the 5 cheapest at one price)."""
+    asks = [r["price"] for r in rows if r.get("price")]
+    if len(asks) < 2:
+        return {}
+    under = min(HIGH_PLACE, len(asks)) - 1
+    target = undercut(asks[under])
+    lowest = undercut(asks[0])
+    if target is None or target <= lowest:
+        return {}
+    ahead = sum(a < target for a in asks)
+    sales = (price or {}).get("sales_30d")
+    hours = ahead / (sales / (30 * 24)) if sales else None
+    lines = [f"List high: {target:,.0f}, place {ahead + 1} in line ({ahead} cheaper listing(s)"
+             + (f", about {supply_text(hours)} at the 30-day pace)." if hours is not None
+                else ").")
+             + f" That's {(target / lowest - 1) * 100:.0f}% over List at, if the price keeps "
+             "rising; drop to the lowest if cheaper listings keep appearing."]
+    warning = False
+    if season_days is not None and season_days <= 14:
+        warning = True
+        lines.append(f"Careful: {season} items usually drop "
+                     + (f"in {season_days} days." if season_days >= 0 else "already (season over)."))
+    if sales is not None and sales < 30:
+        warning = True
+        lines.append("Few sales: listing above the lowest may not sell at all.")
+    return {"list_at": target, "ahead": ahead, "hours": hours, "under": under,
+            "warning": warning, "text": " ".join(lines)}
+
+
 def supply_hours(price):
     """Hours until the current listings would sell at the 30-day pace, or None."""
     if not price or not price.get("sales_30d") or price.get("listings") is None:

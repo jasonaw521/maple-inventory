@@ -108,12 +108,15 @@ $0 for everything above except the optional code signing (~$10/month or more).
   logged; Cozy's 30-day history can fill it at once when the key comes. "Sell spare" is gone,
   and so is the "N copies" risk flag: holding several copies is normal when swing trading.
 
-- **Value = "now" price for liquid items (Dec 30, late; the user's choice).** A 30-day typical
-  lags fast moves (Santa Girl Overall: 165k typical, 280k cheapest ask, +73% in a week). Value,
-  Profit and the totals now use the List at price (just under the cheapest ask) when the item
-  sells easily (30+ sales in 30 days) and has listings; otherwise the 30-day typical. The
-  Value tooltip says which. On the real data: 26.6m -> 30.0m over 43 owned items. Box
-  expected value still uses typical prices.
+- **Value = 7-day typical (Dec 30, late; the user's choice).** One basis per item, not a
+  mix of asks and averages. Value, Profit and totals use the median of the daily lowest ask
+  over the last 7 logged days (mesos.watch, all within 2 weeks). Until an item has 7 logged
+  days it shows mesos.watch's 30-day typical, and the Value tooltip says how many days are
+  logged. mesos.watch Merchant has no 7-day figure of its own. Box expected value still uses
+  the 30-day typical.
+- **List high hint (Listings window).** Just under the 5th cheapest listing, so at most 4
+  cheaper listings sell before yours, with the wait at the 30-day sales pace. It warns in
+  amber when the item's season ends within 2 weeks or it has few sales.
 
 ## Plan v2 (decided Dec 30, evening)
 Re-scoped after Snail Street (snailstreet.finance) launched: it beats this app on forecasts

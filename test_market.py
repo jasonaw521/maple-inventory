@@ -80,15 +80,28 @@ def main():
     check("flip without price paid", portfolio.profit({**flip, "price_paid": None}, prices),
           (None, ""))
     check("no market price", portfolio.profit({**flip, "name": "Unknown"}, prices), (None, ""))
-    santa = {"typical": 165_000, "cheapest": 280_000, "sales_30d": 3916, "listings": 25}
-    check("value: liquid with listings = now price (Santa Girl Overall)",
-          portfolio.value_basis(santa), (278_000, "now"))
-    check("value: few sales = 30-day typical",
-          portfolio.value_basis({**santa, "sales_30d": 4}), (165_000, "typical"))
-    check("value: no listings = 30-day typical",
-          portfolio.value_basis({**santa, "cheapest": None}), (165_000, "typical"))
-    check("value: market below usual follows the ask down",
-          portfolio.value_basis({**santa, "cheapest": 120_000}), (119_000, "now"))
+    santa = {"typical": 165_000, "cheapest": 280_000, "sales_30d": 3916, "listings": 25,
+             "ask7": None, "ask_days": 1}
+    check("value: under 7 logged days = 30-day typical",
+          portfolio.value_basis(santa), (165_000, "30-day"))
+    check("value: 7 logged days = 7-day typical",
+          portfolio.value_basis({**santa, "ask7": 250_000}), (250_000, "7-day"))
+
+    print("List high:")
+    import tracker
+    asks = [{"price": p} for p in (280_000, 284_000, 290_000, 295_000, 310_000, 400_000)]
+    high = tracker.list_high(asks, santa)
+    check("just under the 5th cheapest, 4 ahead", (high["list_at"], high["ahead"], high["under"]),
+          (308_000, 4, 4))
+    check("wait at the 30-day pace", tracker.supply_text(high["hours"]), "44 min")
+    check("no warning for a busy, non-seasonal item", high["warning"], False)
+    check("season ending soon: warning",
+          tracker.list_high(asks, santa, 11, "Winter holidays")["warning"], True)
+    check("fewer than 5 listings: under the last", tracker.list_high(asks[:3], santa)["list_at"],
+          288_000)
+    check("one listing: no hint", tracker.list_high(asks[:1], santa), {})
+    check("five at one price: no hint",
+          tracker.list_high([{"price": 280_000}] * 6, santa), {})
 
     print("Value at risk:")
     today = datetime(2026, 12, 30)
@@ -203,6 +216,16 @@ def main():
               ("mesos.watch", 100_001, -22, True))
         check("premium: cheapest vs typical", round(p["premium"]), 44)
         check("trend text uses the premium", market.trend_text(p), "+44% vs 30d rising")
+        check("1 logged day: no 7-day value yet", (p["ask_days"], p["ask7"]), (1, None))
+        for d, ask in enumerate([150_000, 160_000, 170_000, 400_000, 180_000, 190_000, 200_000]):
+            market.save(con, {"Item 3": {**found["Item 3"], "cheapest": ask}},
+                        t0 + timedelta(days=d + 1), source=market.MESOS)
+        p = market.latest(con, t0 + timedelta(days=7))["Item 3"]
+        check("8 logged days: 7-day median of the daily lowest ask (spike ignored)",
+              (p["ask_days"], p["ask7"]), (7, 180_000))
+        check("... and Value uses it", portfolio.value_basis(p), (180_000, "7-day"))
+        p = market.latest(con, t0 + timedelta(days=30))["Item 3"]
+        check("days older than 2 weeks don't count", p["ask7"], None)
 
         def broken(url, headers):
             raise RuntimeError("HTTP 401: invalid token")

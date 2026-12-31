@@ -299,9 +299,10 @@ def price_item(price, amount):
     item = number_item(amount)
     if price:
         _, basis = portfolio.value_basis(price)
-        lines = [("Value now: what it would list for today (just under the cheapest ask); "
-                  "it sells easily." if basis == "now" else
-                  "Value: 30-day typical (few sales or no listings, so the asks aren't used)."),
+        lines = [("Value: 7-day typical (median of the daily lowest ask over the last 7 "
+                  "logged days)." if basis == "7-day" else
+                  f"Value: 30-day typical for now ({price.get('ask_days', 0)} of "
+                  f"{market.ASK_DAYS} days logged; switches to the 7-day typical after that)."),
                  f"Typical {portfolio.short_mesos(price.get('typical'))} "
                  f"(from {price.get('source')}, {price.get('at', '?')[:16]})"]
         if price.get("sales_30d") is not None:
@@ -1394,6 +1395,13 @@ def show_listings(state, item=None):
     advice = QLabel(tracker.sell_advice(price)["text"])
     advice.setWordWrap(True)
     layout.addWidget(advice)
+    season, _ = portfolio.season_of(item)
+    high = tracker.list_high(rows, price, portfolio.season_ending(season), season)
+    if high.get("text"):
+        hint = QLabel(high["text"])
+        hint.setWordWrap(True)
+        hint.setStyleSheet(f"color: {theme.WARN if high.get('warning') else theme.ACCENT};")
+        layout.addWidget(hint)
     table = QTableWidget(len(rows), 6)
     table.setHorizontalHeaderLabels(["Price", "Ch", "Room", "Shop", "Seller", "Listed"])
     align_headers(table)
@@ -1408,6 +1416,9 @@ def show_listings(state, item=None):
                             else f"{hours * 60:.0f} min ago")]
         for c, cell in enumerate(values):
             table.setItem(r, c, cell)
+            if r == high.get("under"):
+                cell.setToolTip("List high goes just under this listing.")
+                cell.setForeground(QBrush(QColor(theme.ACCENT)))
     table.resizeColumnsToContents()
     layout.addWidget(table)
     buttons = QDialogButtonBox(QDialogButtonBox.Close)

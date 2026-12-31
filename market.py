@@ -20,6 +20,7 @@ Network code is separate from storage so tests run offline. Functions only.
 """
 
 import json
+import statistics
 import time
 import urllib.error
 import urllib.parse
@@ -42,6 +43,8 @@ TIMEOUT_SECONDS = 15
 CREDIT = ("Prices from mesos.watch (live) and MesoWatch (meso.watch, 4-hour delayed). "
           "Double-click a price to open its MesoWatch page.")
 HISTORY_DAYS = 30
+ASK_DAYS = 7                            # Value: median lowest ask over this many logged days,
+ASK_WITHIN_DAYS = 14                    # all within this many days (else the 30-day typical)
 MIN_HISTORY_DAYS = 7                    # before this, no buy / sell zone from the own log
 SELL_ZONE, BUY_ZONE = 0.8, 0.2
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
@@ -242,11 +245,14 @@ def latest(con, now=None):
     url (MesoWatch page if known), at, stale_hours, history (own log, oldest first)."""
     now = now or datetime.now()
     since = (now - timedelta(days=HISTORY_DAYS)).strftime("%Y-%m-%d")
-    history = {}
-    for row in con.execute("SELECT name, source, typical FROM prices WHERE day >= ? "
-                           "ORDER BY day", (since,)):
+    history, asks = {}, {}
+    for row in con.execute("SELECT name, source, typical, cheapest, day FROM prices "
+                           "WHERE day >= ? ORDER BY day", (since,)):
         if row[2] is not None:
             history.setdefault((row[0], row[1]), []).append(row[2])
+        if row[1] == MESOS and row[3]:
+            asks.setdefault(row[0], []).append((row[4], row[3]))
+    ask_since = (now - timedelta(days=ASK_WITHIN_DAYS)).strftime("%Y-%m-%d")
     urls = {row[0]: row[1] for row in con.execute(
         "SELECT name, url FROM price_lookups WHERE source = ? AND url IS NOT NULL", (MESOWATCH,))}
     newest = {}
@@ -275,6 +281,9 @@ def latest(con, now=None):
             "cheapest": row.get("cheapest"), "premium": premium, "source": row["source"],
             "url": urls.get(name), "at": row["at"], "stale_hours": stale,
             "history": history.get((name, row["source"]), [])}
+        recent = [a for d, a in asks.get(name, []) if d >= ask_since][-ASK_DAYS:]
+        prices[name]["ask_days"] = len(recent)
+        prices[name]["ask7"] = statistics.median(recent) if len(recent) >= ASK_DAYS else None
     return prices
 
 
