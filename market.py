@@ -168,15 +168,22 @@ def from_mesos(row):
             "snapshot_at": datetime.fromtimestamp(seen).strftime(TIME_FORMAT) if seen else None}
 
 
+LISTING_FIELDS = set()   # every field name seen in listings (names only, never values)
+
+
 def listings(item_id, token, opener=None):
     """Current Free Market listings for one item (cheapest first), shown to the user
     and never stored: [{"price", "channel", "room", "owner", "title", "listed_at"}]."""
     data, _ = get_json(MESOS_LISTINGS.format(item_id=int(item_id)), mesos_headers(token), opener)
     rows = []
     for r in data.get("listings", []):
+        LISTING_FIELDS.update(r)              # field names only, to learn what the API sends
+        seen = next((r.get(k) for k in ("seen_at", "last_seen_at", "last_seen", "updated_at")
+                     if r.get(k)), None)
         rows.append({"price": r.get("unit_price") or r.get("price"), "channel": r.get("channel"),
                      "room": r.get("room"), "owner": r.get("owner"), "title": r.get("title"),
-                     "bundles": r.get("bundles"), "listed_at": r.get("listed_at")})
+                     "bundles": r.get("bundles"), "listed_at": r.get("listed_at"),
+                     "seen_at": seen})
     rows.sort(key=lambda r: (r["price"] is None, r["price"] or 0))
     return rows
 

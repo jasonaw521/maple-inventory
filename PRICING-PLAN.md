@@ -1,14 +1,23 @@
-# Pricing plan v1: which number comes from where, then a model for actions
+# Pricing plan v2: which number comes from where, how to price a sale, then a model
 
-Status: **proposal, waiting for the user's OK** (Dec 31, 2026). Revised the same day: **no
-seasons** (see below).
+Status: **proposal, waiting for the user's OK** (Dec 31, 2026). v2 adds the user's selling
+playbook (fresh, non-outlier listings; top 3-5 overnight) and keeps seasons as a flag only.
 
-## No seasons (the user's call, Dec 31)
+## Seasons: a flag, not a rule (the user's call, Dec 31)
 With palette recolours, holiday-themed items are reused all year: Santa Girl Overall sells
-because it is the only short monotone dress, not because it's Christmas. So no rule, warning or
-column guesses a "season" from an item's name. Removed from the app on Dec 31 (Season column,
-"season ends soon" Sell now, the List high season warning). If the calendar matters, the
-model learns it from the data.
+because it is the only short monotone dress, not because it's Christmas. The Season column
+stays as a grey flag (guessed from the name, or typed in Tags), but **no rule acts on it**: not
+Action, not List at, no "usually drops" warning. It is kept as a candidate model input and only
+matters if the model finds that it does.
+
+## The user's selling playbook (Dec 31)
+- **Check the whole ladder, not just the lowest ask.** The recent listings show at a glance
+  whether the lowest is an outlier (far below the rest, maybe bait) or only a small undercut.
+- **Sell at the lowest only if the item moves, and only against a fresh lowest:** a listing
+  seen in about the last **15 minutes**. Anything staler is usually already sold, so it doesn't
+  set the price.
+- **Still climbing? Price inside the top 3-5** lowest listings before setting up the shop to
+  log off overnight: the cheaper ones and new ones get bought first.
 
 ## Why
 In the live app, one row mixes four kinds of number without saying so. Example, Santa Girl Overall:
@@ -42,13 +51,36 @@ Chart (Cozy's 30-day history). The row is hard to read, and Trend and Action res
    strong the number is.
 4. **"vs worth" replaces the premium idea:** lowest ask 250k against a 225k worth = +11%. That
    is the "is now a good moment to sell?" signal.
-5. **Action rules v2** (interim, until the model is ready), all explained in the tooltip:
+5. **List at follows the playbook** (from the live listings, see "Listings data" below):
+   - Ignore listings not seen in the last **15 minutes** (probably sold).
+   - **Outlier check:** if the lowest fresh ask is more than 10% under the median of the next
+     four, it's an outlier (shown with a warning and checked against Cozy's scammer list) and is
+     skipped. A gap of a few percent is an ordinary undercut and counts.
+   - **Quick sale** (the item moves, e.g. 30+ sales in 30 days): just under the lowest fresh,
+     non-outlier ask.
+   - **Overnight** (the 7d trend is up): two prices, just under the **3rd** and the **5th**
+     lowest fresh asks (List high becomes "Top 3 / Top 5"), with the expected wait at the
+     sales pace.
+   - **Slow item:** no undercut advice; list near worth and expect a wait.
+   - The List at cell says which case applied and how fresh the ask it used is.
+6. **Action rules v2** (interim, until the model is ready), all explained in the tooltip:
    - **Sell now:** sells easily, asks are well above worth (vs worth >= +10%) and the 7d trend
      is up.
    - **Watch:** 7d trend <= -10% (falling).
    - **Hold:** everything else (several copies are fine, as decided Dec 30).
    - **Buy zone** (watchlist only): lowest ask <= worth -15% and not falling.
    Thresholds are first guesses. Part B's data tunes them; Part C replaces them.
+
+### Listings data (what's needed for the playbook)
+- mesos.watch's listings call gives each listing's price, shop, seller and `listed_at`. The 15-minute
+  rule needs **when each listing was last seen** (still up), which may be a different field.
+  From Dec 31 the app writes the listing field names (names only) to app.log the first time
+  the Listings window opens, and reads a last-seen time if one exists. If there is none, use
+  the prices call's `cheapest_where.seen_at` for the lowest and `listed_at` as a stand-in.
+- **Call budget:** listings cost one call per item (1,000 a day). They are fetched when you open
+  Listings or the sell view, and for items whose Action is Sell now, at most every 10 minutes
+  while the app is open. That is about 150-300 calls on a busy day; the batched prices call
+  stays as it is.
 
 ## Part B: collect the data a model needs (start with Part A, runs by itself)
 - **Whole-market snapshots:** each time Cozy publishes (every 6 h), save every item's usual,
@@ -58,8 +90,12 @@ Chart (Cozy's 30-day history). The row is hard to read, and Trend and Action res
 - **Daily per owned / watched item** (`value_checks`, extended): Cozy 7-day, change_7d, usual,
   mesos.watch cheapest, listing count, 30-day sales, the mesos.watch 7-day (from Jan 7), the
   Action shown that day.
-- **Outcomes:** Mark sold already stores the sale price and date. Add "listed at" and "listed
-  on" (optional) so time-to-sell can be learned.
+- **Outcomes:** Mark sold already stores the sale price and date. Add "listed at", "listed on"
+  and **which rung you listed on** (lowest, top 3, top 5, other), so the model can learn how
+  long each pricing choice takes to sell and how much it gets.
+- **Listing ladders:** when listings are fetched, keep a compact summary (lowest fresh ask, the
+  2nd, 3rd and 5th, how many are fresh, and the outlier gap), not the sellers. That shows how
+  fast ladders clear, which is what the overnight top 3-5 bet depends on.
 - **News and events (by hand):** a small Events list (date, type such as event start or end,
   cash-shop rotation or patch, and the items or tags it touches). Typed or pasted by you;
   never scraped.
@@ -68,9 +104,13 @@ Chart (Cozy's 30-day history). The row is hard to read, and Trend and Action res
 - **What it predicts:** each item's change in worth over the next 7 days (and the chance it
   drops more than 10%). Actions follow from that: a predicted drop means Sell now, a rise
   means Hold, and for the watchlist a dip that should recover means Buy.
-- **Inputs:** 1d / 7d / 30d trend, vs worth, supply, weekly sales, listings change, item type,
-  day of week / month, events in the window, and the gap between Cozy and mesos.watch. No
-  hand-made seasons; a recurring calendar effect has to show up in the data to count.
+- **Inputs:** 1d / 7d / 30d trend, vs worth, supply, weekly sales, listings change, ladder shape
+  (lowest vs 2nd / 5th, how many fresh, outlier gap), item type, day of week / month, the
+  season flag, events in the window, and the gap between Cozy and mesos.watch. The season flag
+  only stays in if it improves the backtest.
+- **Second target for List at:** for a listing at a given rung (lowest / top 3 / top 5), how
+  long until it sells and at what price, learned from your sales and the ladder summaries.
+  It replaces the fixed playbook only if it beats it.
 - **Method:** start small and explainable: a regularised linear model, then gradient-boosted
   trees (scikit-learn, free) if they beat it. Walk-forward backtest (train on past weeks, test
   on the next) against rules v2 and "always hold".
@@ -103,12 +143,16 @@ Chart (Cozy's 30-day history). The row is hard to read, and Trend and Action res
 ## Decisions for the user
 1. Go ahead with Part A as written (columns, Cozy trend, vs worth, rules v2)?
 2. Start Part B's whole-market snapshots now (local only)?
-3. Anything in rules v2 to change before it ships (10% / 15% thresholds, Buy zone on the
-   watchlist)?
+3. Anything in rules v2 or the playbook to change before it ships: the 10% / 15% thresholds,
+   the 15-minute freshness, the 10% outlier gap, "moves" = 30+ sales in 30 days, Buy zone on the
+   watchlist?
 
 ## Next Session Start Here
-- If approved: build Part A in app.py / portfolio.py (Action rules v2 in `portfolio.action`,
-  trend from `cozy` history), then the `cozy_snapshots` table in cozy.py / inventory_db.py.
+- First check app.log for "mesos.watch listing fields:" (written when Listings opens) to see if
+  listings carry a last-seen time.
+- If approved: build Part A in app.py / portfolio.py / tracker.py (rules v2 in
+  `portfolio.action`, the playbook in `tracker.sell_advice` / `list_high`, trend from `cozy`
+  history), then `cozy_snapshots` and the ladder summaries in cozy.py / inventory_db.py.
 - Tests: test_market (rules v2), test_cozy (1d / 7d change, snapshots). Offscreen render check.
 - Around Jan 7: first Cozy vs mesos.watch 7-day comparison from `value_checks`.
 - Late January: Part C backtest; the mesos.watch plan decision.

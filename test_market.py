@@ -264,7 +264,13 @@ def main():
               (True, "mesos.watch"))
         con.close()
 
-    print("Type and action:")
+    print("Type, season flag and action:")
+    check("Santa Girl Overall: winter flag (guess)",
+          portfolio.season_of({"name": "Santa Girl Overall"}), ("Winter holidays", "guess"))
+    check("tag wins", portfolio.season_of({"name": "Santa Beard", "tags": "valentine"}),
+          ("Valentine", "tag"))
+    check("'no season' tag", portfolio.season_of({"name": "Santa Beard", "tags": "no season"}),
+          ("", ""))
     check("hat id", portfolio.slot_type(1007145), "Hat")
     check("overall id", portfolio.slot_type(1057179), "Overall")
     check("shoes id", portfolio.slot_type(1077059), "Shoes")
