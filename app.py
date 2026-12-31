@@ -1212,7 +1212,7 @@ def finish_prices_refresh(state):
     if failed:
         log_error(f"prices: {len(failed)} lookup(s) failed, e.g. {failed[0]}")
     state["prices"] = load_prices(state)
-    if "cozy" in report:
+    if state.get("cozy"):             # the file we hold, new or not (stored once per file)
         try:
             stored = cozy.save_snapshot(state["con"], state["cozy"])
             if stored:
