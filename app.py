@@ -1,5 +1,6 @@
 """
-MapleStory inventory manager (v1): scan by hover, view and manage items.
+MIMS, the MapleStory Inventory Management System (v1): scan by hover, view and
+manage items, track their market value.
 
   py app.py            (asks for admin: the game hides F8 from normal programs)
   py app.py --no-admin (UI only; F8 won't work while the game is in front)
@@ -137,14 +138,34 @@ def mark_item(mark):
     return item
 
 
-def stat_card(label, colour=None):
-    """A small card: a big number over a muted label, with an optional note line.
+def picture_label(path, size):
+    """A QLabel showing an image file scaled to size x size (empty if it's missing)."""
+    label = QLabel()
+    pixmap = QPixmap(str(path))
+    if not pixmap.isNull():
+        ratio = 2.0
+        pixmap = pixmap.scaled(int(size * ratio), int(size * ratio), Qt.KeepAspectRatio,
+                               Qt.SmoothTransformation)
+        pixmap.setDevicePixelRatio(ratio)
+        label.setPixmap(pixmap)
+    label.setFixedSize(size, size)
+    return label
+
+
+def stat_card(label, colour=None, icon=None):
+    """A small card: a big number over a muted label, with an optional note line
+    and an optional medallion picture on the left (theme.CHEST / theme.BAG).
     Returns (card, value label, note label)."""
     card = QFrame()
     card.setObjectName("card")
-    box = QVBoxLayout(card)
-    box.setContentsMargins(14, 9, 14, 10)
+    outer = QHBoxLayout(card)
+    outer.setContentsMargins(12 if icon else 14, 9, 14, 10)
+    outer.setSpacing(10)
+    if icon:
+        outer.addWidget(picture_label(icon, 42), 0, Qt.AlignVCenter)
+    box = QVBoxLayout()
     box.setSpacing(0)
+    outer.addLayout(box, 1)
     value = QLabel("0")
     value.setObjectName("statValue")
     if colour:
@@ -2217,7 +2238,7 @@ def apply_options(state):
 # ---------- Window ----------
 def build_window(state):
     window = QMainWindow()
-    window.setWindowTitle("Maple inventory")
+    window.setWindowTitle(f"{theme.APP_NAME} \u2014 {theme.APP_FULL_NAME}")
     window.resize(1240, 780)
     central = QWidget()
     central.setObjectName("page")
@@ -2227,26 +2248,33 @@ def build_window(state):
     w = state["widgets"]
 
     top = QHBoxLayout()
-    title = QLabel("Maple inventory")
+    top.addWidget(picture_label(theme.LOGO_SMALL, 64))
+    names = QVBoxLayout()
+    names.setSpacing(0)
+    title = QLabel(theme.APP_NAME)
     title.setObjectName("title")
-    top.addWidget(title)
-    top.addSpacing(14)
+    subtitle = QLabel(theme.APP_FULL_NAME)
+    subtitle.setObjectName("subtitle")
+    names.addWidget(title)
+    names.addWidget(subtitle)
+    top.addLayout(names)
+    top.addSpacing(18)
     w["status"] = QLabel("Ready. In the game: open the inventory tab and press F8 to scan.")
     w["status"].setObjectName("status")
-    top.addWidget(w["status"])
+    top.addWidget(w["status"], 0, Qt.AlignVCenter)
     top.addStretch(1)
     layout.addLayout(top)
 
     cards = QHBoxLayout()
     cards.setSpacing(10)
     w["chips"], w["chip_notes"] = {}, {}
-    for key, label, colour in (("value", "Market value", theme.ACCENT),
-                               ("owned", "Items owned", None),
-                               ("risk", "Value at risk", theme.WARN),
-                               ("paid", "Mesos paid", None),
-                               ("untradeable", "Untradeable", theme.UNTRADABLE),
-                               ("unlisted", "Not in item list", None)):
-        card, w["chips"][key], w["chip_notes"][key] = stat_card(label, colour)
+    for key, label, colour, icon in (("value", "Market value", theme.ACCENT, theme.CHEST),
+                                     ("owned", "Items owned", None, theme.BAG),
+                                     ("risk", "Value at risk", theme.WARN, None),
+                                     ("paid", "Mesos paid", None, None),
+                                     ("untradeable", "Untradeable", theme.UNTRADABLE, None),
+                                     ("unlisted", "Not in item list", None, None)):
+        card, w["chips"][key], w["chip_notes"][key] = stat_card(label, colour, icon)
         cards.addWidget(card, 1)
         if key == "risk":
             card.setCursor(Qt.PointingHandCursor)
@@ -2423,6 +2451,15 @@ def build_window(state):
     help_text.setAlignment(Qt.AlignTop)
     help_page = QWidget()
     help_layout = QVBoxLayout(help_page)
+    brand = QHBoxLayout()
+    brand.addWidget(picture_label(theme.LOGO, 150))
+    brand_text = QLabel(f"<span style='font-family:{theme.TITLE_FONT}; font-size:22pt; "
+                        f"color:{theme.GOLD}; font-weight:700'>{theme.APP_NAME}</span><br>"
+                        f"<span style='font-size:12pt'>{theme.APP_FULL_NAME}</span><br>"
+                        f"<span style='color:{theme.MUTED}'>A fan-made tool for MapleStory "
+                        "Classic. Not affiliated with Nexon.</span>")
+    brand.addWidget(brand_text, 1)
+    help_layout.addLayout(brand)
     help_layout.addWidget(help_text)
     names_bar = QHBoxLayout()
     w["names_status"] = QLabel(names_status_text(state))
@@ -2565,6 +2602,10 @@ def main():
             return
         print("Admin was declined: the app opens, but F8 won't work while the game is in front.")
     import mss
+    try:                                          # own taskbar icon, not Python's
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("MIMS.Inventory")
+    except (AttributeError, OSError):
+        pass
     app = QApplication.instance() or QApplication(sys.argv)
     user32 = hr.load_user32()
     hr.use_real_pixels(user32)

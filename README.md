@@ -1,4 +1,6 @@
-# Maple Inventory Management System
+<p align="center"><img src="assets/mims_logo_256.png" width="200" alt="MIMS logo"></p>
+
+# MIMS: MapleStory Inventory Management System
 
 A personal Windows desktop app for keeping track of a MapleStory Classic inventory
 (world: Windia) and its market value. It is built for one player's own trading.
@@ -14,6 +16,9 @@ There is no public website and the app is not distributed.
   source credited where they appear.
 
 ## Credits
+
+- **Logo and theme:** the MIMS badge (`assets/`) is fan art made for this project; the
+  chest and bag medallions are cut from it.
 
 - **Prices from [Cozy Markets](https://cozy.markets).** Free Market prices through the
   Cozy Markets Data API (usual prices, 30-day histories, scammer list), with the user's own

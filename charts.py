@@ -5,7 +5,8 @@ plus an end label per line when there are 2+ lines (none for one), and a hover
 tooltip on every point. The tables next to the charts are the table view.
 
 Series colours (validated with the dataviz palette checker against the panel
-#1c1f27, Dec 30): blue #338ced, orange #e76624. Functions only.
+#1c1f27, Dec 30, and again on the MIMS wood panel #261a11, Dec 31: all checks
+pass): blue #338ced, orange #e76624. Functions only.
 """
 
 from datetime import datetime
@@ -20,8 +21,8 @@ import portfolio
 import theme
 
 SERIES = ("#338ced", "#e76624")          # fixed order: slot 1, slot 2
-GRID = "#2c3140"                         # theme.BORDER: hairline
-AXIS = "#3a4052"
+GRID = "#3a2a1c"                         # wood hairline (theme)
+AXIS = "#5c4128"                         # theme.BORDER
 
 
 def build():

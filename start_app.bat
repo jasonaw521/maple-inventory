@@ -1,5 +1,5 @@
 @echo off
-title Maple inventory
+title MIMS - MapleStory Inventory Management System
 cd /d "%~dp0"
 where py >nul 2>nul
 if errorlevel 1 (

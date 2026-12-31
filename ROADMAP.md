@@ -140,6 +140,13 @@ $0 for everything above except the optional code signing (~$10/month or more).
   usual, mesos.watch 7-day (and how many days it has), 30-day typical, cheapest ask. This is
   the data for the comparison below.
 
+- **Renamed MIMS (MapleStory Inventory Management System) with the user's logo and a
+  fantasy-MMORPG theme:** dark wood panels, parchment text, gold trim, maple orange, Georgia
+  titles and tabs, Cambria numbers. Logo in the header and on the Scan & settings page;
+  chest and bag medallions (cut from the logo) on the Market value and Items owned cards;
+  window and taskbar icon `assets/mims_icon.ico` (chest at 16-32 px). Chart colours
+  re-validated on the new panel (all checks pass).
+
 ### Next for prices: compare the two 7-day figures, then a better model
 Once the mesos.watch 7-day exists (about 7 days of daily updates, so around Jan 7), compare it
 with Cozy's from `value_checks`: how far apart they are, which one leads, and which better

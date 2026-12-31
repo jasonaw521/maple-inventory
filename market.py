@@ -34,7 +34,7 @@ API = "https://meso.watch/api/v1/search?q={query}&locale=en"
 ITEM_URL = "https://meso.watch/item/{slug}"
 MESOS_PRICES = "https://api.mesos.watch/v1/prices?ids={ids}"
 MESOS_LISTINGS = "https://api.mesos.watch/v1/items/{item_id}/listings"
-USER_AGENT = "MapleInventory/0.1 (personal inventory tool)"
+USER_AGENT = "MIMS/0.1 (personal inventory tool)"
 CACHE_HOURS = 4                         # meso.watch: per item
 MESOS_CACHE_MINUTES = 15                # mesos.watch: one batched call at most this often
 BATCH = 50                              # ids per mesos.watch prices call
