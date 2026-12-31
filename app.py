@@ -52,20 +52,19 @@ import tooltip_reader as tr
 
 HERE = Path(__file__).resolve().parent
 LOG_FILE = HERE / "app.log"
-# Grouped by job (PRICING-PLAN.md): Worth, Trend (Cozy), Market now (mesos.watch),
-# Action, then your own columns.
-ITEM_COLUMNS = ["", "Name", "Tab", "Type", "Category", "Value", "Value from",
-                "Cozy", "Trend", "1d", "Chart",
-                "Lowest ask", "vs worth", "Supply", "List at",
-                "Action",
-                "Profit", "Price paid", "Box", "Days held", "Season", "Flags", "Status",
-                "Date acquired", "Source", "Tags", "Notes", "First seen", "Last seen", "In list"]
+# Order (the user, Dec 31): the item, then the sell-or-not signals up front (worth,
+# trend, the market now, Action, where to list, profit), then the details further right.
+ITEM_COLUMNS = ["", "Name", "Value", "Value from", "Chart", "Trend", "1d",
+                "Lowest ask", "vs worth", "Action", "List at", "Profit",
+                "Cozy", "Supply", "Type", "Category", "Tab", "Price paid", "Box", "Days held",
+                "Season", "Flags", "Status", "Date acquired", "Source", "Tags", "Notes",
+                "First seen", "Last seen", "In list"]
 COL = {name: i for i, name in enumerate(ITEM_COLUMNS)}
 EDIT_FIELDS = {COL["Price paid"]: "price_paid", COL["Date acquired"]: "acquired",
                COL["Source"]: "source", COL["Tags"]: "tags", COL["Notes"]: "notes"}
-GROUP_COLUMNS = ["", "Name", "Tab", "Type", "Category", "Count", "Value each", "Value from",
-                 "Total value", "Cozy", "Trend", "1d", "Chart", "Lowest ask", "vs worth",
-                 "Action", "Season", "Total paid", "Flags", "In list"]
+GROUP_COLUMNS = ["", "Name", "Value each", "Value from", "Chart", "Trend", "1d",
+                 "Lowest ask", "vs worth", "Action", "Count", "Total value", "Cozy", "Type",
+                 "Category", "Tab", "Total paid", "Season", "Flags", "In list"]
 # Header labels: the group on the first line, the column on the second.
 COLUMN_GROUPS = {"Value": "Worth", "Value each": "Worth", "Total value": "Worth",
                  "Value from": "Worth", "Cozy": "Trend (Cozy)", "Trend": "Trend (Cozy)",
@@ -2154,7 +2153,8 @@ def delete_selected(state):
         return
     table = state["widgets"]["items"]
     rows = {index.row() for index in table.selectedIndexes()}
-    names = sorted({table.item(r, 1).text() for r in rows if table.item(r, 1)})
+    col = COL["Name"]
+    names = sorted({table.item(r, col).text() for r in rows if table.item(r, col)})
     shown = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
     answer = QMessageBox.question(
         state["window"], "Delete items",
