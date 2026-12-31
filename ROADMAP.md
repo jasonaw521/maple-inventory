@@ -158,6 +158,30 @@ predicts the next week's prices and the user's spot checks and real sales. The w
 weighted blend, becomes Value, and these rows train the model-based suggestions (with Nexon
 news as inputs, see "Later" under Plan v2).
 
+
+## Done Dec 31 (pricing plan v3, see PRICING-PLAN.md)
+- **Columns grouped by job:** Worth (Value, Value from) / Trend (Cozy) (Cozy usual with its
+  basis "· listed 1w", 7d, 1d, Chart with the last 7 days shaded) / Market now (Lowest ask,
+  vs worth, Supply, List at) / Action, then your own columns. The 7d trend is Cozy's
+  change_7d, no longer the ask against the 30-day typical (kept in the tooltip).
+- **Action rules v2:** Sell now = it moves (30+ sales in 30 days or 7+ a week), the lowest ask
+  is 10%+ over worth and the 7d trend is up; Watch = 7d -10% or worse; else Hold. The own-log
+  Sell / Buy zones no longer override it. Watchlist deal = target or Buy zone (15%+ under
+  worth, not falling).
+- **List at = the selling playbook** from live listings: listings not seen in 15 min,
+  scammer-listed sellers and an outlier lowest (10%+ under the next four) are skipped; quick
+  sale under the lowest, top 3 (and top 5) overnight while rising, near worth for slow items.
+  The cell names the case. Sell now items get their listings in the background at most every
+  10 min (8 a refresh, while 200+ calls are left today). Replaces List high.
+- **Box (case) cost basis:** Boxes have "Sold as" (the case's market name, priced like any
+  item) and "Opened"; items link with More > Came from box... Opened x case price is split
+  over the linked items by worth and counts as their cost (pure items included). Box column
+  and Profit tooltip explain it.
+- **Data for the model:** `cozy_snapshots` (every Cozy file, all items, local only),
+  `ladders` (price summaries, no sellers), `value_checks` extended (change, basis, sales,
+  listings, Action shown), Mark sold asks which rung it was listed on.
+- Not checked live yet: rendered offscreen with fake data only.
+
 ## Plan v2 (decided Dec 30, evening)
 Re-scoped after Snail Street (snailstreet.finance) launched: it beats this app on forecasts
 and crowd-sourced data, but its screen reader is weaker (the user's judgment). This app leans

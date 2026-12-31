@@ -18,7 +18,7 @@ PURE_WORDS = ("crate", "box", "drop", "gift", "gach", "event", "quest", "reward"
               "free", "coupon", "mystery", "surprise", "royal", "wisp")
 BOUGHT_WORDS = ("bought", "buy", "fm", "free market", "purchase", "owl", "trade", "traded")
 
-FALLING_TREND = -15        # 7-day trend at or below this (%) is flagged
+FALLING_TREND = -10        # 7-day trend at or below this (%): flagged, and Action "Watch"
 LONG_HELD_DAYS = 60
 STALE_PRICE_HOURS = 24
 
@@ -45,8 +45,16 @@ def category_of(item):
 
 
 def cost(item):
-    """Mesos this item cost, for profit: 0 for pure items, price paid otherwise
-    (None if not recorded)."""
+    """Mesos this item cost, for profit, the first that applies:
+    - a price paid typed in (flip / investment, or any item that isn't pure);
+    - its share of the boxes it came from ("box_cost", see tracker.box_costs): boxes
+      opened x the box's market price, split over what came out (Jason, Dec 31: the
+      case is the base cost of an NX item, even one counted as pure);
+    - 0 for pure items; otherwise None (not recorded)."""
+    if item.get("price_paid") is not None and category_of(item) != "pure":
+        return item["price_paid"]
+    if item.get("box_cost") is not None:
+        return item["box_cost"]
     if category_of(item) == "pure":
         return 0.0
     return item.get("price_paid")
@@ -154,11 +162,25 @@ def risk_flags(item, prices, copies, today=None):
 
 
 def momentum(price):
-    """% used for rising / falling: cheapest listing vs 30-day typical (mesos.watch),
-    else the 7-day trend (meso.watch), else None."""
+    """7-day trend in %: Cozy Markets' change in its usual price over 7 days, else
+    MesoWatch's 7-day trend, else None. (Until Dec 31 this was the cheapest ask
+    against mesos.watch's 30-day typical, too slow for these trades; that figure is
+    still in the Trend tooltip as "premium".)"""
     if not price:
         return None
-    return price["premium"] if price.get("premium") is not None else price.get("trend7d")
+    if price.get("cozy_change7") is not None:
+        return price["cozy_change7"] * 100
+    return price.get("trend7d")
+
+
+def vs_worth(price):
+    """Lowest ask against Value, in % (+11 = the cheapest listing is 11% above what
+    the item is worth): the "is now a good moment to sell?" signal. None if unknown."""
+    worth, _ = value_basis(price)
+    cheapest = (price or {}).get("cheapest")
+    if not worth or not cheapest:
+        return None
+    return (cheapest / worth - 1) * 100
 
 
 # ---------- Item type (from the game item id) ----------
@@ -235,23 +257,35 @@ def season_ending(season, today=None):
 
 
 # ---------- Action (sell now / watch / hold) ----------
-HOT_MOVE = 25            # % above usual (premium or 7-day trend) that counts as hot
-LIQUID_SALES = 30        # 30-day sales that count as easy to sell (mesos.watch)
+SELL_ABOVE_WORTH = 10    # Sell now: lowest ask at least this % above worth...
+                         # ...while the 7-day trend is up and the item moves
+BUY_BELOW_WORTH = 15     # watchlist Buy zone: lowest ask at least this % under worth
+LIQUID_SALES = 30        # 30-day sales that count as "moves" (mesos.watch)
+LIQUID_SALES_WEEK = 7    # or this many sales this week (Cozy Markets)
 
 
 def liquid(price):
+    """Does the item move? 30+ sales in 30 days (mesos.watch) or 7+ this week (Cozy),
+    else MesoWatch's liquidity word."""
     if not price:
         return False
-    if price.get("sales_30d") is not None:
-        return price["sales_30d"] >= LIQUID_SALES
+    if price.get("sales_30d") is not None and price["sales_30d"] >= LIQUID_SALES:
+        return True
+    if price.get("cozy_sales_week") is not None and price["cozy_sales_week"] >= LIQUID_SALES_WEEK:
+        return True
+    if price.get("sales_30d") is not None or price.get("cozy_sales_week") is not None:
+        return False
     return price.get("liquidity") == "high"
 
 
 def action(item, price, copies, today=None):
-    """(label, reason) for an owned item, from today's data (works before the own
-    log has 7 days). Labels: Sell now, Watch, Hold, Keep, "".
-    Several copies are not a reason to sell (Jason, Dec 30: holding several copies is
-    normal when swing trading), so there is no "Sell spare"."""
+    """(label, reason) for an owned item: rules v2 (PRICING-PLAN.md), until a model
+    replaces them. Labels: Sell now, Watch, Hold, Keep, "".
+    - Sell now: it moves, the lowest ask is SELL_ABOVE_WORTH % or more above worth,
+      and the 7-day trend is up.
+    - Watch: the 7-day trend is FALLING_TREND % or lower.
+    - Hold: everything else. Several copies are fine (Dec 30); seasons are a flag only
+      (Dec 31)."""
     if item.get("status") != "owned":
         return "", ""
     if category_of(item) == "keep":
@@ -260,17 +294,19 @@ def action(item, price, copies, today=None):
         return "", "no market price"
     reasons = []
     move = momentum(price)
+    above = vs_worth(price)
     easy = liquid(price)
-    if price.get("premium") is not None:
-        reasons.append(f"cheapest listing {price['premium']:+.0f}% vs 30-day typical")
-    elif price.get("trend7d") is not None:
-        reasons.append(f"{price['trend7d']:+.0f}% in 7 days")
+    if move is not None:
+        reasons.append(f"{move:+.0f}% in 7 days")
+    if above is not None:
+        reasons.append(f"lowest ask {above:+.0f}% vs worth")
     if price.get("sales_30d") is not None:
         reasons.append(f"{price['sales_30d']:,} sales in 30 days")
+    elif price.get("cozy_sales_week") is not None:
+        reasons.append(f"{price['cozy_sales_week']:,} sales this week")
     if copies > 1:
         reasons.append(f"{copies} copies")
-    hot = move is not None and move >= HOT_MOVE
-    if easy and hot:
+    if easy and above is not None and above >= SELL_ABOVE_WORTH and move is not None and move > 0:
         return "Sell now", "; ".join(reasons)
     if move is not None and move <= FALLING_TREND:
         return "Watch", "; ".join(reasons + ["falling: sell soon or wait for a rebound"])

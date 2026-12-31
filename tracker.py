@@ -12,9 +12,10 @@ No Qt, no network. Functions only.
 """
 
 import json
+import statistics
 from datetime import datetime
 
-DEAL_SHARE = 0.15            # cheapest ask this far below typical counts as a deal
+DEAL_SHARE = 0.15            # cheapest ask this far below worth counts as a deal (Buy zone)
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
@@ -59,15 +60,21 @@ def watch_list(con):
 
 
 def deal(row, price):
-    """(True / False, reason) for one watchlist row."""
+    """(True / False, reason) for one watchlist row: your target, or Buy zone (rules
+    v2): the lowest ask DEAL_SHARE or more under worth (Value) and not falling."""
+    import portfolio
     if not price or not price.get("cheapest"):
         return False, ""
-    cheapest, typical, target = price["cheapest"], price.get("typical"), row.get("target")
+    cheapest, target = price["cheapest"], row.get("target")
     if target and cheapest <= target:
         return True, f"cheapest {cheapest:,.0f} at or under your target {target:,.0f}"
-    if typical and cheapest <= typical * (1 - DEAL_SHARE):
-        return True, f"cheapest {cheapest:,.0f} is {(1 - cheapest / typical) * 100:.0f}% under " \
-                     f"the 30-day typical {typical:,.0f}"
+    worth, _ = portfolio.value_basis(price)
+    move = portfolio.momentum(price)
+    if worth and cheapest <= worth * (1 - DEAL_SHARE):
+        if move is not None and move <= portfolio.FALLING_TREND:
+            return False, f"under worth but falling {move:+.0f}% in 7 days"
+        return True, f"Buy zone: cheapest {cheapest:,.0f} is {(1 - cheapest / worth) * 100:.0f}% " \
+                     f"under worth {worth:,.0f} ({portfolio.value_label(price)})"
     return False, ""
 
 
@@ -163,6 +170,57 @@ def box_value(rows, prices, cost=None):
     return result
 
 
+def box_price(box, prices):
+    """(mesos for one box, where from) : the box's own market price when it trades
+    (its market_name looked up like any item: Value, so Cozy 7-day first), else the
+    cost typed in, else (None, "")."""
+    import portfolio
+    market_name = box.get("market_name")
+    if market_name:
+        worth, _ = portfolio.value_basis(prices.get(market_name))
+        if worth:
+            return worth, f"market, {portfolio.value_label(prices.get(market_name))}"
+    if box.get("cost"):
+        return box["cost"], "typed in"
+    return None, ""
+
+
+def box_set(con, box_id, market_name=None, opened=None):
+    with con:
+        con.execute("UPDATE boxes SET market_name = ?, opened = ? WHERE id = ?",
+                    (market_name or None, opened, box_id))
+
+
+def box_costs(boxes, items, prices):
+    """Cost basis of items that came out of boxes (Jason, Dec 31: the case's market
+    price is the base cost of an NX item). For each box: boxes opened x box price,
+    split over the owned and sold items linked to it, in proportion to their worth
+    (equal shares when none is priced). Returns ({item_id: mesos}, {box_id: summary})
+    with summary {"price", "from", "opened", "spent", "items"}. Boxes with no price
+    or no opened count give no cost."""
+    import portfolio
+    by_box = {}
+    for item in items:
+        if item.get("box_id") and item.get("status") in ("owned", "sold"):
+            by_box.setdefault(item["box_id"], []).append(item)
+    costs, summary = {}, {}
+    for box in boxes:
+        linked = by_box.get(box["id"], [])
+        price, where = box_price(box, prices)
+        opened = box.get("opened") or 0
+        spent = price * opened if price and opened else None
+        summary[box["id"]] = {"price": price, "from": where, "opened": opened, "spent": spent,
+                              "items": len(linked)}
+        if not spent or not linked:
+            continue
+        worths = [portfolio.value_basis(prices.get(i["name"]))[0] or 0 for i in linked]
+        total = sum(worths)
+        for item, worth in zip(linked, worths):
+            share = worth / total if total else 1 / len(linked)
+            costs[item["id"]] = spent * share
+    return costs, summary
+
+
 # ---------- Value over time ----------
 def record_value(con, items, prices, now=None):
     """Write today's inventory value (owned items) to value_history, replacing an
@@ -183,11 +241,13 @@ def record_value(con, items, prices, now=None):
     return {"day": row[0], "value": value, "cost": cost, "items": len(owned), "priced": priced}
 
 
-def record_checks(con, names, prices, now=None):
+def record_checks(con, names, prices, now=None, actions=None):
     """Write today's cross-check row per owned item name to value_checks (replacing
     today's earlier one): Cozy's 7-day typical next to the one built from
     mesos.watch (median daily lowest ask, once 7 days are logged), the 30-day
-    typical and the cheapest ask. The comparison data for a later, better model.
+    typical and the cheapest ask, plus Cozy's change / basis / weekly sales and
+    listings, mesos.watch's listings and 30-day sales, and the Action shown
+    (actions: {name: label}). The data for the model (PRICING-PLAN.md Part B).
     Returns the number of rows written."""
     now = now or datetime.now()
     day, at, rows = now.strftime("%Y-%m-%d"), now_text(now), []
@@ -196,11 +256,16 @@ def record_checks(con, names, prices, now=None):
         if not p or (p.get("cozy7") is None and p.get("typical") is None):
             continue
         rows.append((day, name, at, p.get("cozy7"), p.get("cozy_usual"), p.get("ask7"),
-                     p.get("ask_days"), p.get("typical"), p.get("cheapest")))
+                     p.get("ask_days"), p.get("typical"), p.get("cheapest"),
+                     p.get("cozy_change7"), p.get("cozy_basis"), p.get("cozy_window"),
+                     p.get("cozy_sales_week"), p.get("cozy_listings"), p.get("listings"),
+                     p.get("sales_30d"), (actions or {}).get(name)))
     with con:
         con.executemany("INSERT OR REPLACE INTO value_checks (day, name, at, cozy7, cozy_usual, "
-                        "mesos7, mesos_days, mesos_typical, cheapest) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+                        "mesos7, mesos_days, mesos_typical, cheapest, cozy_change7, cozy_basis, "
+                        "cozy_window, cozy_sales_week, cozy_listings, mesos_listings, "
+                        "mesos_sales30, action) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
     return len(rows)
 
 
@@ -282,6 +347,145 @@ def list_high(rows, price):
             "warning": warning, "text": " ".join(lines)}
 
 
+FRESH_MINUTES = 15      # a listing not seen this recently is probably sold (Jason's rule)
+OUTLIER_SHARE = 0.10    # lowest ask this far under the median of the next ones = outlier
+OUTLIER_NEXT = 4        # ...the next this many asks
+
+
+def epoch(value):
+    """Seconds since 1970 from a number or an ISO time ('...Z' allowed), or None."""
+    if value in (None, ""):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) / (1000 if value > 1e11 else 1)
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def age_minutes(row, now=None):
+    """Minutes since the listing was last seen (or listed, if no last-seen time)."""
+    at = epoch(row.get("seen_at")) or epoch(row.get("listed_at"))
+    if at is None:
+        return None
+    return max(0.0, ((now or datetime.now()).timestamp() - at) / 60)
+
+
+def ladder(rows, now=None, scammer=None):
+    """Sort the live listings (cheapest first) for the playbook. scammer(owner) ->
+    a mark or None (Cozy's list). Returns {"asks": [(row index, price, age)] usable,
+    fresh and not scam-marked, "stale", "scam" (counts), "outliers": [(index,
+    price, gap %)] skipped, "known": times known}."""
+    known = any(age_minutes(r, now) is not None for r in rows)
+    asks, stale, scam = [], 0, 0
+    for i, r in enumerate(rows):
+        if not r.get("price"):
+            continue
+        age = age_minutes(r, now)
+        if scammer and r.get("owner") and scammer(r["owner"]):
+            scam += 1
+            continue
+        if known and (age is None or age > FRESH_MINUTES):
+            stale += 1
+            continue
+        asks.append((i, r["price"], age))
+    outliers = []
+    while len(asks) > OUTLIER_NEXT // 2:
+        nxt = sorted(p for _, p, _ in asks[1:1 + OUTLIER_NEXT])
+        median = statistics.median(nxt)
+        gap = 1 - asks[0][1] / median
+        if gap <= OUTLIER_SHARE:
+            break
+        outliers.append((asks[0][0], asks[0][1], gap * 100))
+        asks = asks[1:]
+    return {"asks": asks, "stale": stale, "scam": scam, "outliers": outliers, "known": known}
+
+
+def playbook(rows, price, now=None, scammer=None):
+    """List at from the live listings, the user's way (PRICING-PLAN.md):
+    - drop listings not seen in FRESH_MINUTES, scam-marked sellers, and an outlier
+      lowest ask (more than OUTLIER_SHARE under the median of the next asks);
+    - slow item (few sales): near worth, or just under the lowest if that's higher;
+    - 7d trend up and it moves: overnight, just under the 3rd lowest (Top 5 too);
+    - otherwise a quick sale just under the lowest.
+    Returns {"list_at", "case", "top3", "top5", "under" (row index), "fresh_age",
+    "ladder", "summary" (for the ladders table), "text"}."""
+    import portfolio
+    info = ladder(rows, now, scammer)
+    asks = info["asks"]
+    worth, _ = portfolio.value_basis(price)
+    move = portfolio.momentum(price)
+    moves = portfolio.liquid(price)
+    notes = []
+    if info["outliers"]:
+        notes.append("skipped " + ", ".join(f"{p:,.0f} ({g:.0f}% under the next asks)"
+                                            for _, p, g in info["outliers"]) + " as an outlier")
+    if info["stale"]:
+        notes.append(f"{info['stale']} listing(s) older than {FRESH_MINUTES} min left out "
+                     "(probably sold)")
+    if info["scam"]:
+        notes.append(f"{info['scam']} listing(s) from scammer-listed sellers left out")
+    if not info["known"] and rows:
+        notes.append("listing times unknown, so freshness wasn't checked")
+    result = {"ladder": info, "list_at": None, "case": "", "under": None, "fresh_age": None,
+              "top3": None, "top5": None}
+    prices_only = [p for _, p, _ in asks]
+    result["summary"] = {
+        "lowest": prices_only[0] if prices_only else None,
+        "second": prices_only[1] if len(prices_only) > 1 else None,
+        "third": prices_only[2] if len(prices_only) > 2 else None,
+        "fifth": prices_only[4] if len(prices_only) > 4 else None,
+        "fresh": len(asks), "total": len(rows),
+        "outlier_gap": info["outliers"][0][2] if info["outliers"] else None,
+        "freshness_known": int(info["known"])}
+    if not asks:
+        result.update(list_at=worth, case="no fresh listings")
+        text = (f"No fresh listings: list near worth {worth:,.0f}." if worth
+                else "No fresh listings and no worth to go by.")
+        result["text"] = " ".join([text] + [n[0].upper() + n[1:] + "." for n in notes])
+        return result
+    index, lowest, age = asks[0]
+    result["fresh_age"] = age
+    fresh = f" (seen {age:.0f} min ago)" if age is not None else ""
+    if len(asks) >= 3:
+        result["top3"] = undercut(asks[2][1])
+    if len(asks) >= 5:
+        result["top5"] = undercut(asks[4][1])
+    if not moves:
+        target = max(worth or 0, undercut(lowest) or 0) or None
+        result.update(list_at=target, case="slow: near worth", under=None)
+        text = (f"Slow seller: list near worth, {target:,.0f}, and expect a wait; the lowest "
+                f"fresh ask is {lowest:,.0f}{fresh}.")
+    elif move is not None and move > 0 and result["top3"] and result["top3"] > undercut(lowest):
+        result.update(list_at=result["top3"], case="overnight: top 3", under=asks[2][0])
+        text = (f"Rising ({move:+.0f}% in 7 days): for the overnight shop list in the top 3 at "
+                f"{result['top3']:,.0f}" + (f", or the top 5 at {result['top5']:,.0f}"
+                                            if result["top5"] else "")
+                + f". Quick sale: {undercut(lowest):,.0f}, under the lowest fresh ask "
+                  f"{lowest:,.0f}{fresh}.")
+    else:
+        result.update(list_at=undercut(lowest), case="quick: under lowest", under=index)
+        text = (f"Quick sale: list at {undercut(lowest):,.0f}, just under the lowest fresh ask "
+                f"{lowest:,.0f}{fresh}.")
+    result["text"] = " ".join([text] + [n[0].upper() + n[1:] + "." for n in notes])
+    return result
+
+
+def save_ladder(con, name, summary, now=None):
+    """Keep the compact ladder summary (prices and counts only, no sellers) for the
+    model: how fast ladders clear."""
+    if not summary:
+        return
+    with con:
+        con.execute("INSERT OR REPLACE INTO ladders (at, name, lowest, second, third, fifth, "
+                    "fresh, total, outlier_gap, freshness_known) VALUES (?, ?, ?, ?, ?, ?, ?, ?, "
+                    "?, ?)", (now_text(now), name, summary.get("lowest"), summary.get("second"),
+                              summary.get("third"), summary.get("fifth"), summary.get("fresh"),
+                              summary.get("total"), summary.get("outlier_gap"),
+                              summary.get("freshness_known")))
+
+
 def supply_hours(price):
     """Hours until the current listings would sell at the 30-day pace, or None."""
     if not price or not price.get("sales_30d") or price.get("listings") is None:
@@ -301,29 +505,34 @@ def supply_text(hours):
 
 
 def sell_advice(price):
-    """{"list_at", "typical", "cheapest", "supply", "text"} for selling one item."""
-    if not price or price.get("typical") is None:
+    """{"list_at", "worth", "cheapest", "supply", "case", "text"} for selling one item
+    from the prices call alone (no live listings: see playbook for those). A quick
+    sale under the lowest ask if the item moves, else near worth."""
+    import portfolio
+    worth, _ = portfolio.value_basis(price)
+    if worth is None:
         return {"text": "No market price yet."}
-    typical, cheapest = price["typical"], price.get("cheapest")
+    cheapest = price.get("cheapest")
     hours = supply_hours(price)
-    advice = {"typical": typical, "cheapest": cheapest, "supply": hours}
-    if cheapest:
-        advice["list_at"] = undercut(cheapest)
-        lines = [f"To be the cheapest: list at {advice['list_at']:,.0f} "
-                 f"(cheapest ask now {cheapest:,.0f})."]
-        if cheapest < typical:
-            lines.append(f"The market is below its usual price ({typical:,.0f} typical): "
-                         "consider waiting unless you need the slot or the mesos.")
-        else:
-            lines.append(f"It usually sells around {typical:,.0f} (30-day typical); listing "
-                         "between the two balances speed and price.")
+    advice = {"worth": worth, "cheapest": cheapest, "supply": hours}
+    if not cheapest:
+        advice.update(list_at=worth, case="no listings")
+        lines = [f"No listings right now: list near worth {worth:,.0f}, or a little above "
+                 "since you'd be the only seller."]
+    elif not portfolio.liquid(price):
+        advice.update(list_at=max(worth, undercut(cheapest) or 0), case="slow: near worth")
+        lines = [f"Slow seller: list near worth, {advice['list_at']:,.0f}, and expect a wait "
+                 f"(lowest ask {cheapest:,.0f})."]
     else:
-        advice["list_at"] = typical
-        lines = [f"No listings right now: list near the typical {typical:,.0f}, or a little "
-                 "above since you'd be the only seller."]
+        advice.update(list_at=undercut(cheapest), case="quick: under lowest")
+        lines = [f"Quick sale: list at {advice['list_at']:,.0f}, under the lowest ask "
+                 f"{cheapest:,.0f}."]
+        if cheapest < worth:
+            lines.append(f"That's under worth ({worth:,.0f}): consider waiting unless you need "
+                         "the slot or the mesos.")
+    lines.append("Open Listings to check the lowest ask is fresh and not an outlier.")
     if hours is not None:
         lines.append(f"Supply: current listings would sell out in about {supply_text(hours)} "
-                     "at the 30-day pace" + (" - undercut to sell quickly." if hours > 72 else
-                                              " - it moves fast." if hours < 12 else "."))
+                     "at the 30-day pace.")
     advice["text"] = " ".join(lines)
     return advice

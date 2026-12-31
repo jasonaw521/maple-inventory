@@ -231,18 +231,64 @@ def week_typical(points):
     return week[middle] if len(week) % 2 else (week[middle - 1] + week[middle]) / 2
 
 
+def change_1d(points):
+    """Change from the day before to the newest day, as a fraction (0.05 = up 5%), or
+    None. Only two consecutive priced days count."""
+    if len(points) < 2:
+        return None
+    (day_a, a), (day_b, b) = points[-2], points[-1]
+    gap = (datetime.strptime(day_b, "%Y-%m-%d") - datetime.strptime(day_a, "%Y-%m-%d")).days
+    return (b / a - 1) if a and gap == 1 else None
+
+
 def merge(prices, cache, wanted):
     """Add Cozy's figures to each priced item in market.latest's {name: price}:
-    cozy_usual, cozy7 (7-day typical from its history), cozy_url. In place; returns
-    prices. Items Cozy doesn't have are left as they are."""
+    cozy7 (7-day typical from its history, used for Value), cozy_usual with its
+    basis / window, this week's sales and listings, cozy_change7 and cozy_change1
+    (fractions), cozy_url. In place; returns prices. Items Cozy doesn't have are left
+    as they are."""
+    history = cache.get("history") or {}
     for name, row in match(cache, wanted).items():
         price = prices.get(name)
         if price is None:
             continue
-        price["cozy_usual"] = row.get("usual")
-        price["cozy_url"] = row.get("url")
-        price["cozy7"] = week_typical(series(cache, row.get("item_id")))
+        points = series(cache, row.get("item_id"))
+        entry = history.get(str(row.get("item_id"))) or {}
+        price.update(cozy_usual=row.get("usual"), cozy_url=row.get("url"),
+                     cozy_basis=row.get("basis"), cozy_window=row.get("window"),
+                     cozy_sales_week=row.get("sales"), cozy_listings=row.get("listings"),
+                     cozy7=week_typical(points), cozy_change7=entry.get("change_7d"),
+                     cozy_change1=change_1d(points))
     return prices
+
+
+def save_snapshot(con, cache):
+    """Store the whole usual-prices file we hold (every item) in cozy_snapshots,
+    keyed by when Cozy made it, for the model (Part B of PRICING-PLAN.md). Local
+    only, never shared. Returns rows written (0 if this file was stored already)."""
+    usual = cache.get("usual") or {}
+    made, rows = usual.get("updated_at"), usual.get("rows") or []
+    if not made or not rows:
+        return 0
+    if con.execute("SELECT 1 FROM cozy_snapshots WHERE made_at = ? LIMIT 1", (made,)).fetchone():
+        return 0
+    with con:
+        con.executemany(
+            "INSERT OR IGNORE INTO cozy_snapshots (made_at, item_id, game_id, name, usual, basis, "
+            "win, listings, sales) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [(made, r.get("item_id"), r.get("game_id"), r.get("name"), r.get("usual"),
+              r.get("basis"), r.get("window"), r.get("listings"), r.get("sales"))
+             for r in rows if r.get("item_id") is not None])
+    return len(rows)
+
+
+def basis_text(price):
+    """'sold 1d' / 'listed 1w' / 'sold 3d' for the Cozy column, or ''."""
+    if not price or not price.get("cozy_basis"):
+        return ""
+    window = {"day": "1d", "3d": "3d", "week": "1w"}.get(price.get("cozy_window"),
+                                                         price.get("cozy_window") or "?")
+    return f"{price['cozy_basis']} {window}"
 
 
 def series(cache, item_id):

@@ -1,7 +1,23 @@
-# Pricing plan v2: which number comes from where, how to price a sale, then a model
+# Pricing plan v3: which number comes from where, how to price a sale, then a model
 
-Status: **proposal, waiting for the user's OK** (Dec 31, 2026). v2 adds the user's selling
-playbook (fresh, non-outlier listings; top 3-5 overnight) and keeps seasons as a flag only.
+Status: **v3, approved and built (Dec 31, 2026)**: Part A, Part B and the box cost basis are
+in the app; Part C waits for data. v2 added the user's selling playbook (fresh, non-outlier
+listings; top 3-5 overnight) and kept seasons as a flag only; v3 adds the box (case) cost.
+
+## Box (case) cost basis (the user, Dec 31)
+NX items come out of cases, and the case has a market price of its own: holiday cases still
+trade and are rising now that the Cash Shop no longer sells them. That price is the **base
+cost** of what came out, scaled by how many cases were opened.
+- Each box in the Boxes tab has **Sold as** (the case's market item name) and **Opened** (how
+  many you opened). The box price is the case's Value (Cozy 7-day first, then mesos.watch);
+  if it doesn't trade, the cost typed in is used.
+- Items are linked to their box with **More > Came from box...** (a Box column shows it).
+- **Cost = opened x box price**, split over the linked owned and sold items **by their worth**
+  (equal shares if none is priced). Removed items take no share.
+- An item's cost for profit is: a price paid if typed (flip / investment), else its box share,
+  else 0 for pure items. So a pure item from a case now shows profit against the case's cost.
+- Because the case price moves, the cost basis moves with it: it is "what the cases would
+  sell for now", the opportunity cost of opening them, not the mesos spent back then.
 
 ## Seasons: a flag, not a rule (the user's call, Dec 31)
 With palette recolours, holiday-themed items are reused all year: Santa Girl Overall sells
@@ -140,19 +156,38 @@ Chart (Cozy's 30-day history). The row is hard to read, and Trend and Action res
 - mesos.watch: the existing Merchant plan (about $10 a month more than before). Decision due
   at the end of January; Part C's source check feeds it.
 
-## Decisions for the user
-1. Go ahead with Part A as written (columns, Cozy trend, vs worth, rules v2)?
-2. Start Part B's whole-market snapshots now (local only)?
-3. Anything in rules v2 or the playbook to change before it ships: the 10% / 15% thresholds,
-   the 15-minute freshness, the 10% outlier gap, "moves" = 30+ sales in 30 days, Buy zone on the
-   watchlist?
+## Decisions (Dec 31)
+1. Part A as written: approved, with the default thresholds (10% / 15%, 15 minutes, 10% outlier
+   gap, "moves" = 30+ sales in 30 days or 7+ a week on Cozy). Built.
+2. Part B snapshots: approved. Built.
+3. Box cost basis: added by the user; built as above (split by worth).
+
+## What was built (Dec 31)
+- Columns grouped Worth / Trend (Cozy) / Market now; 7d from Cozy's change_7d, 1d from its
+  history, Chart shades the last 7 days, Cozy usual shows "· listed 1w" / "· sold 1d".
+- "vs worth" column; Action rules v2 (`portfolio.action`); the own-log Sell / Buy zones no
+  longer override Action. Watchlist deals = target or Buy zone.
+- List at: `tracker.playbook` from live listings (the Listings window, plus Sell now items
+  refreshed in the background at most every 10 min, 8 a refresh, only while 200+ calls are
+  left today); otherwise `tracker.sell_advice` from the prices call. The cell says the case
+  ("· quick", "· top 3", "· slow"). Listing freshness uses a last-seen time if mesos.watch
+  sends one, else `listed_at`.
+- Tables: `cozy_snapshots` (every Cozy file, local), `ladders` (price summaries, no sellers),
+  `value_checks` extended (change, basis, sales, listings, the Action shown), items gain
+  `box_id` and `listed_rung`, boxes gain `market_name` and `opened`. Mark sold asks for the
+  rung (lowest / top 3 / top 5 / other).
+- Not built yet: the Events list (news by hand); "listed at / listed on" for Mark sold.
 
 ## Next Session Start Here
-- First check app.log for "mesos.watch listing fields:" (written when Listings opens) to see if
-  listings carry a last-seen time.
-- If approved: build Part A in app.py / portfolio.py / tracker.py (rules v2 in
-  `portfolio.action`, the playbook in `tracker.sell_advice` / `list_high`, trend from `cozy`
-  history), then `cozy_snapshots` and the ladder summaries in cozy.py / inventory_db.py.
-- Tests: test_market (rules v2), test_cozy (1d / 7d change, snapshots). Offscreen render check.
+- Restart the app on the new code (the database gains its new columns on start).
+- Set up the boxes: in Boxes, give each case its "Sold as" name and "Opened" count, then link
+  items with More > Came from box... Check the Box column and Profit tooltips.
+- Open Listings once, then check app.log for "mesos.watch listing fields:" to see if listings
+  carry a last-seen time (the 15-minute rule uses `listed_at` until then).
+- Watch the "· quick / · top 3" List at cases and the Sell now calls against real sales; tune
+  thresholds in `portfolio` (SELL_ABOVE_WORTH, FALLING_TREND, LIQUID_SALES*) and `tracker`
+  (FRESH_MINUTES, OUTLIER_SHARE, DEAL_SHARE).
+- Still to build from Part B: the Events list; Mark sold "listed at / listed on".
 - Around Jan 7: first Cozy vs mesos.watch 7-day comparison from `value_checks`.
-- Late January: Part C backtest; the mesos.watch plan decision.
+- Late January: Part C backtest (needs `cozy_snapshots`, `ladders`, sales with rungs); the
+  mesos.watch plan decision.

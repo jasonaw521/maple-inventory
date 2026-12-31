@@ -25,7 +25,14 @@ DB_FILE = Path(__file__).resolve().parent / "inventory.db"
 EDITABLE = ("price_paid", "acquired", "source", "notes", "tags")
 DETAIL_FIELDS = EDITABLE + ("category",)       # a copy with any of these set is "detailed"
 NEW_ITEM_COLUMNS = {"game_id": "INTEGER", "category": "TEXT", "tags": "TEXT",
-                    "sold_price": "REAL", "sold_at": "TEXT"}
+                    "sold_price": "REAL", "sold_at": "TEXT",
+                    "box_id": "INTEGER",          # the box (case) it came out of
+                    "listed_rung": "TEXT"}        # where it was listed when sold: lowest / top 3 ...
+NEW_BOX_COLUMNS = {"market_name": "TEXT",         # the box as a tradable item, for its price
+                   "opened": "INTEGER"}           # how many of these boxes were opened
+NEW_CHECK_COLUMNS = {"cozy_change7": "REAL", "cozy_basis": "TEXT", "cozy_window": "TEXT",
+                     "cozy_sales_week": "INTEGER", "cozy_listings": "INTEGER",
+                     "mesos_listings": "INTEGER", "mesos_sales30": "INTEGER", "action": "TEXT"}
 NEW_PRICE_COLUMNS = {"sales_30d": "INTEGER", "listings": "INTEGER", "cheapest": "REAL"}
 
 SCHEMA = """
@@ -115,6 +122,31 @@ CREATE TABLE IF NOT EXISTS box_items (
     chance REAL,
     PRIMARY KEY (box_id, name)
 );
+CREATE TABLE IF NOT EXISTS cozy_snapshots (
+    made_at TEXT NOT NULL,
+    item_id INTEGER NOT NULL,
+    game_id INTEGER,
+    name TEXT,
+    usual REAL,
+    basis TEXT,
+    win TEXT,
+    listings INTEGER,
+    sales INTEGER,
+    PRIMARY KEY (made_at, item_id)
+);
+CREATE TABLE IF NOT EXISTS ladders (
+    at TEXT NOT NULL,
+    name TEXT NOT NULL,
+    lowest REAL,
+    second REAL,
+    third REAL,
+    fifth REAL,
+    fresh INTEGER,
+    total INTEGER,
+    outlier_gap REAL,
+    freshness_known INTEGER,
+    PRIMARY KEY (name, at)
+);
 CREATE TABLE IF NOT EXISTS value_checks (
     day TEXT NOT NULL,
     name TEXT NOT NULL,
@@ -152,10 +184,12 @@ def connect(path=DB_FILE):
     for column, kind in NEW_ITEM_COLUMNS.items():   # databases made by earlier versions
         if column not in columns:
             con.execute(f"ALTER TABLE items ADD COLUMN {column} {kind}")
-    price_columns = {row["name"] for row in con.execute("PRAGMA table_info(prices)")}
-    for column, kind in NEW_PRICE_COLUMNS.items():
-        if column not in price_columns:
-            con.execute(f"ALTER TABLE prices ADD COLUMN {column} {kind}")
+    for table, new in (("prices", NEW_PRICE_COLUMNS), ("boxes", NEW_BOX_COLUMNS),
+                       ("value_checks", NEW_CHECK_COLUMNS)):
+        have = {row["name"] for row in con.execute(f"PRAGMA table_info({table})")}
+        for column, kind in new.items():
+            if column not in have:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
     con.commit()
     return con
 
@@ -203,6 +237,13 @@ def list_items(con, show_removed=False):
     if not show_removed:
         sql += " WHERE status = 'owned'"
     return [dict(row) for row in con.execute(sql + " ORDER BY tab, name, id")]
+
+
+def set_box(con, item_ids, box_id):
+    """Record which box (case) these items came out of (None to clear)."""
+    with con:
+        con.executemany("UPDATE items SET box_id = ? WHERE id = ?",
+                        [(box_id, i) for i in item_ids])
 
 
 def list_history(con, limit=500):
@@ -474,11 +515,12 @@ def set_category(con, item_ids, category):
     return changed
 
 
-def mark_sold(con, item_id, price, reason):
-    """Sold, with the sale price (mesos, or None if not given) for realised profit."""
+def mark_sold(con, item_id, price, reason, rung=None):
+    """Sold, with the sale price (mesos, or None if not given) for realised profit, and
+    optionally where it was listed (lowest / top 3 / top 5 / other) for the model."""
     with con:
-        con.execute("UPDATE items SET status = 'sold', sold_price = ?, sold_at = ? WHERE id = ?",
-                    (price, now_text(), item_id))
+        con.execute("UPDATE items SET status = 'sold', sold_price = ?, sold_at = ?, "
+                    "listed_rung = ? WHERE id = ?", (price, now_text(), rung, item_id))
         detail = reason + (f" (sold for {price:,.0f})" if price is not None else "")
         con.execute("INSERT INTO history (item_id, at, event, detail) VALUES (?, ?, 'sold', ?)",
                     (item_id, now_text(), detail))

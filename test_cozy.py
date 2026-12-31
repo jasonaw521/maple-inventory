@@ -133,6 +133,28 @@ def main():
     check("merge adds Cozy figures to priced items only",
           (prices["Santa Girl Overall"]["cozy_usual"], "Gone" in prices), (240000, False))
 
+    check("merge brings basis, window and weekly sales",
+          (prices["Santa Girl Overall"].get("cozy_basis") is not None,
+           "cozy_change1" in prices["Santa Girl Overall"]), (True, True))
+    check("1-day change", round(cozy.change_1d([("2026-12-30", 200), ("2026-12-31", 210)]), 3),
+          0.05)
+    check("1-day change needs consecutive days",
+          cozy.change_1d([("2026-12-28", 200), ("2026-12-31", 210)]), None)
+    check("basis text", cozy.basis_text({"cozy_basis": "sold", "cozy_window": "day"}), "sold 1d")
+    check("basis text, none", cozy.basis_text({}), "")
+
+    print("Whole-market snapshots (local only):")
+    import sqlite3, tempfile, os
+    import inventory_db
+    with tempfile.TemporaryDirectory() as folder:
+        con = inventory_db.connect(os.path.join(folder, "t.db"))
+        wrote = cozy.save_snapshot(con, cache)
+        check("every item of the file stored", wrote, len(cache["usual"]["rows"]))
+        check("the same file is stored once", cozy.save_snapshot(con, cache), 0)
+        check("rows in the table", con.execute("SELECT COUNT(*) FROM cozy_snapshots").fetchone()[0],
+              wrote)
+        con.close()
+
     print("Reading:")
     check("scammer found, case ignored", cozy.scammer(cache, "otherseller")["level"], "caution")
     check("other sellers not flagged", cozy.scammer(cache, "Seller"), None)

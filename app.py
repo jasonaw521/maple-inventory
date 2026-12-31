@@ -18,12 +18,13 @@ import ctypes
 import json
 import sys
 import threading
+import time
 import traceback
 from datetime import datetime
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import (QBrush, QColor, QDesktopServices, QFont, QImage, QKeySequence,
                            QPainter, QPainterPath, QPen, QPixmap, QShortcut)
 from PySide6.QtWidgets import (
@@ -50,17 +51,30 @@ import tooltip_reader as tr
 
 HERE = Path(__file__).resolve().parent
 LOG_FILE = HERE / "app.log"
-ITEM_COLUMNS = ["", "Name", "Tab", "Type", "Category", "Value", "Value from", "Cozy", "Lowest ask", "List at",
-                "Supply", "Trend", "Chart", "Action",
-                "Profit", "Price paid", "Days held", "Season", "Flags", "Status", "Date acquired",
-                "Source", "Tags", "Notes", "First seen", "Last seen", "In list"]
+# Grouped by job (PRICING-PLAN.md): Worth, Trend (Cozy), Market now (mesos.watch),
+# Action, then your own columns.
+ITEM_COLUMNS = ["", "Name", "Tab", "Type", "Category", "Value", "Value from",
+                "Cozy", "Trend", "1d", "Chart",
+                "Lowest ask", "vs worth", "Supply", "List at",
+                "Action",
+                "Profit", "Price paid", "Box", "Days held", "Season", "Flags", "Status",
+                "Date acquired", "Source", "Tags", "Notes", "First seen", "Last seen", "In list"]
 COL = {name: i for i, name in enumerate(ITEM_COLUMNS)}
 EDIT_FIELDS = {COL["Price paid"]: "price_paid", COL["Date acquired"]: "acquired",
                COL["Source"]: "source", COL["Tags"]: "tags", COL["Notes"]: "notes"}
 GROUP_COLUMNS = ["", "Name", "Tab", "Type", "Category", "Count", "Value each", "Value from",
-                 "Cozy",
-                 "Total value",
-                 "Lowest ask", "Trend", "Chart", "Action", "Season", "Total paid", "Flags", "In list"]
+                 "Total value", "Cozy", "Trend", "1d", "Chart", "Lowest ask", "vs worth",
+                 "Action", "Season", "Total paid", "Flags", "In list"]
+# Header labels: the group on the first line, the column on the second.
+COLUMN_GROUPS = {"Value": "Worth", "Value each": "Worth", "Total value": "Worth",
+                 "Value from": "Worth", "Cozy": "Trend (Cozy)", "Trend": "Trend (Cozy)",
+                 "1d": "Trend (Cozy)", "Chart": "Trend (Cozy)", "Lowest ask": "Market now",
+                 "vs worth": "Market now", "Supply": "Market now", "List at": "Market now"}
+HEADER_NAMES = {"Trend": "7d", "Cozy": "Cozy usual"}
+SELL_NOW_LISTINGS_MINUTES = 10      # live listings for Sell now items: at most this often
+LISTINGS_PER_REFRESH = 8            # ...and at most this many per prices refresh
+LISTINGS_RESERVE = 200              # ...only while more than this many calls are left today
+LADDER_KEEP_MINUTES = 30            # a fetched ladder drives List at for this long
 GCOL = {name: i for i, name in enumerate(GROUP_COLUMNS)}
 CATEGORY_FILTERS = ["All categories"] + list(portfolio.CATEGORIES.values()) + ["No category"]
 PRICE_REFRESH_MS = 15 * 60 * 1000       # mesos.watch: one batched call per 15 min at most;
@@ -180,17 +194,32 @@ def stat_card(label, colour=None, icon=None):
 
 
 NUMERIC_HEADERS = {"Value", "Cozy", "Lowest ask", "List at", "Profit", "Price paid", "Days held", "Count",
+                   "1d", "vs worth",
                    "Value each", "Total value", "Total paid", "Trend", "Qty", "Target", "Typical",
                    "Cheapest", "Price", "Chance", "Cost", "Each", "Market value", "Change",
-                   "Items", "Priced", "vs typical", "Sales 30d", "Adds to value"}
+                   "Items", "Priced", "vs typical", "Worth", "Sales 30d", "Adds to value"}
 
 
-def align_headers(table):
-    """Header text sits over its column: numbers right, the rest left."""
+def header_labels(headers, hidden=()):
+    """Two-line labels for the items table: the group ('Worth', 'Market now') over
+    the first shown column of each group, the column name below."""
+    labels, last = [], None
+    for h in headers:
+        group = COLUMN_GROUPS.get(h)
+        top = group if group and group != last else ""
+        if h not in hidden:
+            last = group
+        labels.append(f"{top}\n{HEADER_NAMES.get(h, h)}" if h else "")
+    return labels
+
+
+def align_headers(table, headers=None):
+    """Header text sits over its column: numbers right, the rest left. headers:
+    the column names when the shown labels differ (header_labels)."""
     for c in range(table.columnCount()):
         item = table.horizontalHeaderItem(c)
         if item is not None:
-            right = item.text() in NUMERIC_HEADERS
+            right = (headers[c] if headers else item.text()) in NUMERIC_HEADERS
             item.setTextAlignment((Qt.AlignRight if right else Qt.AlignLeft) | Qt.AlignVCenter)
 
 
@@ -246,6 +275,8 @@ def apply_hidden_columns(state, headers, view):
         hidden.discard("Status")                   # removed / sold rows need their status
     for c, name in enumerate(headers):
         table.setColumnHidden(c, name in hidden)
+    table.setHorizontalHeaderLabels(header_labels(headers, hidden))
+    align_headers(table, headers)
 
 
 STATUS_COLOURS = {"untradeable": theme.UNTRADABLE, "removed": theme.MUTED, "sold": theme.MUTED,
@@ -351,11 +382,64 @@ def price_item(price, amount):
     return item
 
 
-def list_at_item(price):
-    advice = tracker.sell_advice(price)
-    cell = number_item(advice.get("list_at"))
-    cell.setToolTip(advice["text"])
+CASE_WORDS = {"quick: under lowest": "quick", "overnight: top 3": "top 3",
+              "slow: near worth": "slow", "no listings": "worth", "no fresh listings": "worth"}
+
+
+def fresh_ladder(state, name):
+    """The playbook result from listings fetched in the last LADDER_KEEP_MINUTES, or None."""
+    at, result = (state.get("ladders") or {}).get(name, (0, None))
+    return result if time.time() - at < LADDER_KEEP_MINUTES * 60 else None
+
+
+def list_at_item(price, ladder=None):
+    """List at: the playbook from live listings when they were fetched recently
+    (ladder), else from the prices call. The text says which case applied."""
+    advice = ladder or tracker.sell_advice(price)
+    value = advice.get("list_at")
+    cell = number_item(value)
+    case = CASE_WORDS.get(advice.get("case"), "")
+    if value is not None and case:
+        cell.setText(f"{value:,.0f} \u00b7 {case}")
+    tip = advice["text"]
+    if ladder:
+        tip += "\nFrom live listings (mesos.watch)."
+    else:
+        tip += "\nFrom the prices call; open Listings for the fresh ladder."
+    cell.setToolTip(tip)
+    if ladder and advice.get("ladder", {}).get("outliers"):
+        cell.setForeground(QBrush(QColor(theme.WARN)))
     return cell
+
+
+def percent_item(value, tip="", good_up=True):
+    """'+11%' cell (sorts by the number), green / red past +-10%."""
+    cell = NumberCell("" if value is None else f"{value:+.0f}%")
+    cell.setFlags(cell.flags() & ~Qt.ItemIsEditable)
+    cell.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+    if value is not None:
+        cell.setData(SORT_ROLE, float(value))
+        cell.setToolTip(tip)
+        colour = (theme.GOOD if (value >= 10) == good_up else theme.BAD) \
+            if abs(value) >= 10 else theme.MUTED
+        cell.setForeground(QBrush(QColor(colour)))
+    return cell
+
+
+def vs_worth_item(price):
+    above = portfolio.vs_worth(price)
+    worth, _ = portfolio.value_basis(price)
+    tip = "" if above is None else (
+        f"Lowest ask {price['cheapest']:,.0f} against worth {worth:,.0f} "
+        f"({portfolio.value_label(price)}). +{portfolio.SELL_ABOVE_WORTH}% or more, rising and "
+        "selling easily = Sell now.")
+    return percent_item(above, tip)
+
+
+def change1_item(price):
+    change = (price or {}).get("cozy_change1")
+    return percent_item(None if change is None else change * 100,
+                        "Cozy Markets: usual price today against yesterday.")
 
 
 def supply_item(price):
@@ -385,12 +469,9 @@ def action_item(label, reason):
 
 
 def item_action(item, price, copies):
-    """Zone from the own 7-day log if there is one, else today's action."""
-    zone, why = market.signal(price) if item.get("status") == "owned" else ("", "")
-    label, reason = portfolio.action(item, price, copies)
-    if zone in ("Sell zone", "Buy zone"):
-        return zone, why + ("; " + reason if reason else "")
-    return label, reason
+    """Rules v2 (portfolio.action). The own-log Sell / Buy zones no longer override
+    it: Buy zone is for the watchlist (Dec 31 plan)."""
+    return portfolio.action(item, price, copies)
 
 
 def category_item(item_or_none, suggestion):
@@ -410,16 +491,20 @@ def category_item(item_or_none, suggestion):
 def trend_item(price):
     """Short '▲ 44%' / '▼ 20%' / '• 0%' (sorts by the number); the full
     wording ('+44% vs 30d rising') is in the tooltip."""
-    t = market.momentum(price)
+    t = portfolio.momentum(price)
     if t is None:
         cell = NumberCell("")
     else:
         arrow = "\u25b2" if t >= 3 else "\u25bc" if t <= -3 else "\u2022"
         cell = NumberCell(f"{arrow} {abs(t):.0f}%")
         cell.setData(SORT_ROLE, float(t))
-        cell.setToolTip(market.trend_text(price) + ("\nmesos.watch: cheapest listing vs the "
-                        "30-day typical price" if price.get("premium") is not None else
-                        "\nMesoWatch: change over 7 days"))
+        lines = [f"{t:+.0f}% in 7 days: " + ("Cozy Markets' change in its usual price"
+                                              if price.get("cozy_change7") is not None
+                                              else "MesoWatch's 7-day trend")]
+        if price.get("premium") is not None:
+            lines.append(f"(mesos.watch: cheapest listing {price['premium']:+.0f}% vs its 30-day "
+                         "typical)")
+        cell.setToolTip("\n".join(lines))
         cell.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
     cell.setFlags(cell.flags() & ~Qt.ItemIsEditable)
     if t is not None and t <= -10:
@@ -452,6 +537,12 @@ def sparkline_pixmap(values):
         x = pad + (w - 2 * pad) * (i / (len(values) - 1) if len(values) > 1 else 1)
         y = h / 2 if high == low else pad + (h - 2 * pad) * (high - v) / (high - low)
         return x, y
+
+    if len(values) > 7:                                   # the last 7 days: what Value uses
+        left = point(len(values) - 7, values[-7])[0]
+        shade = QColor(SPARK_COLOUR)
+        shade.setAlpha(40)
+        painter.fillRect(QRectF(left, 1, w - left - 1, h - 2), shade)
 
     if len(values) > 1:
         path = QPainterPath()
@@ -497,6 +588,9 @@ def cozy_item(row, cache):
     if not row or row.get("usual") is None:
         cell.setToolTip("Not in Cozy Markets' prices (or no Cozy key saved).")
         return cell
+    short = cozy.basis_text({"cozy_basis": row.get("basis"), "cozy_window": row.get("window")})
+    if short:
+        cell.setText(f"{row['usual']:,.0f} \u00b7 {short}")
     basis = "listed for" if row.get("basis") == "listed" else "sold for"
     window = {"day": "the last day", "3d": "the last 3 days", "week": "the last week"}.get(
         row.get("window"), row.get("window") or "?")
@@ -583,7 +677,7 @@ def filtered_items(state):
     with each item's flags worked out (item["flags"])."""
     widgets, con = state["widgets"], state["con"]
     prices = state.get("prices", {})
-    every = db.list_items(con, widgets["show_removed"].isChecked())
+    every = with_box_costs(state, db.list_items(con, widgets["show_removed"].isChecked()))
     copies = portfolio.copies_by_name(every)
     search = widgets["search"].text().strip().lower()
     tab = widgets["tab_filter"].currentText()
@@ -632,8 +726,8 @@ def refresh_items(state):
             g["paid"] += i["price_paid"] or 0
             g["categories"].add(i["category"])
         table.setColumnCount(len(GROUP_COLUMNS))
-        table.setHorizontalHeaderLabels(GROUP_COLUMNS)
-        align_headers(table)
+        table.setHorizontalHeaderLabels(header_labels(GROUP_COLUMNS))
+        align_headers(table, GROUP_COLUMNS)
         table.setRowCount(len(groups))
         for r, ((name, _, tab_name), g) in enumerate(sorted(groups.items())):
             icon = text_item("")
@@ -658,6 +752,8 @@ def refresh_items(state):
             table.setItem(r, GCOL["Total value"],
                           price_item(price, None if each is None else each * len(g["ids"])))
             table.setItem(r, GCOL["Lowest ask"], number_item((price or {}).get("cheapest")))
+            table.setItem(r, GCOL["vs worth"], vs_worth_item(price))
+            table.setItem(r, GCOL["1d"], change1_item(price))
             table.setItem(r, GCOL["Trend"], trend_item(price))
             table.setItem(r, GCOL["Chart"], sparkline_item(*item_series(state, name,
                                                                         cozy_rows.get(name))))
@@ -670,8 +766,8 @@ def refresh_items(state):
             table.setItem(r, GCOL["In list"], mark_item(g["mark"]))
     else:
         table.setColumnCount(len(ITEM_COLUMNS))
-        table.setHorizontalHeaderLabels(ITEM_COLUMNS)
-        align_headers(table)
+        table.setHorizontalHeaderLabels(header_labels(ITEM_COLUMNS))
+        align_headers(table, ITEM_COLUMNS)
         table.setRowCount(len(items))
         for r, i in enumerate(items):
             icon = text_item("")
@@ -686,7 +782,11 @@ def refresh_items(state):
                 "Tab": text_item(i["tab"]),
                 "Type": text_item(portfolio.slot_type(i["game_id"])),
                 "Lowest ask": number_item((price or {}).get("cheapest")),
-                "List at": list_at_item(price) if i["status"] == "owned" else text_item(""),
+                "List at": (list_at_item(price, fresh_ladder(state, i["name"]))
+                            if i["status"] == "owned" else text_item("")),
+                "vs worth": vs_worth_item(price),
+                "1d": change1_item(price),
+                "Box": box_item(i, state.get("box_summary") or {}),
                 "Supply": supply_item(price),
                 "Action": action_item(*item_action(i, price, copies.get(i["name"], 1))),
                 "Category": category_item(i["category"], portfolio.suggest_category(i)),
@@ -696,7 +796,7 @@ def refresh_items(state):
                 "Chart": sparkline_item(*item_series(state, i["name"],
                                                      cozy_rows.get(i["name"]))),
                 "Cozy": cozy_item(cozy_rows.get(i["name"]), cache),
-                "Profit": number_item(amount, kind or None),
+                "Profit": number_item(amount, profit_tip(i, kind)),
                 "Price paid": editable_number(number_item(i["price_paid"])),
                 "Days held": number_item(portfolio.days_held(i)),
                 "Season": season_item(i),
@@ -763,9 +863,59 @@ def update_price_times(state):
                      f"{market.MESOS_CACHE_MINUTES} min; Cozy makes new prices every 6 hours.")
 
 
+def with_box_costs(state, items):
+    """Give items that came out of a box their share of what the boxes cost
+    (item["box_cost"], item["box_name"]; tracker.box_costs). Keeps the per-box
+    summary in state["box_summary"]."""
+    con = state["con"]
+    boxes = tracker.box_list(con)
+    if not boxes:
+        state["box_summary"] = {}
+        return items
+    costs, summary = tracker.box_costs(boxes, db.list_items(con, show_removed=True),
+                                       state.get("prices", {}))
+    names = {b["id"]: b["name"] for b in boxes}
+    for box_id, info in summary.items():
+        info["name"] = names[box_id]
+    state["box_summary"] = summary
+    for i in items:
+        if i.get("box_id") in names:
+            i["box_name"] = names[i["box_id"]]
+            i["box_cost"] = costs.get(i["id"])
+    return items
+
+
+def box_item(item, summary):
+    """Box column: the box (case) it came from, with its share of the cost."""
+    cell = text_item(item.get("box_name") or "")
+    info = summary.get(item.get("box_id"))
+    if info:
+        lines = [f"From {info['name']}: {info['opened'] or 0} opened x "
+                 f"{portfolio.short_mesos(info['price']) or '?'} ({info['from'] or 'no price'})"
+                 + (f" = {portfolio.short_mesos(info['spent'])} over {info['items']} item(s)"
+                    if info["spent"] else "")]
+        if item.get("box_cost") is not None:
+            lines.append(f"This item's share (by worth): {item['box_cost']:,.0f}")
+        else:
+            lines.append("No cost yet: give the box a market name or cost and an opened count "
+                         "(Boxes tab).")
+        cell.setToolTip("\n".join(lines))
+    return cell
+
+
+def profit_tip(item, kind):
+    if not kind:
+        return None
+    paid = portfolio.cost(item)
+    basis = ("its share of the boxes it came from" if item.get("box_cost") is not None
+             and paid == item["box_cost"] else "price paid" if item.get("price_paid") is not None
+             and portfolio.category_of(item) != "pure" else "nothing (pure)")
+    return f"{kind.capitalize()} profit; cost {paid or 0:,.0f} = {basis}."
+
+
 def totals_text(state):
     """One line per category: count, cost, market value, profit."""
-    items = db.list_items(state["con"], show_removed=True)
+    items = with_box_costs(state, db.list_items(state["con"], show_removed=True))
     totals = portfolio.category_totals(items, state.get("prices", {}))
     parts = []
     for key in list(portfolio.CATEGORIES) + [""]:
@@ -864,6 +1014,9 @@ def wanted_items(state):
     for box in tracker.box_list(con):
         for row in tracker.box_items(con, box["id"]):
             wanted[row["name"]] = wanted.get(row["name"]) or row["game_id"]
+        if box.get("market_name"):                  # the box itself, for its cost basis
+            gid, _ = tracker.game_id_for_name(state.get("names"), box["market_name"])
+            wanted[box["market_name"]] = wanted.get(box["market_name"]) or gid
     return wanted
 
 
@@ -890,7 +1043,8 @@ def start_prices_refresh(state, by_hand=False):
     free = market.due(state["con"], names) if use_free else []
     cozy_key, cache = state.get("cozy_key"), state.get("cozy") or {}
     cozy_wanted = cozy_work(cache, wanted) if cozy_key else None
-    if not ids and not free and not cozy_wanted:
+    ladder_ids = sell_now_ladders_due(state) if token else {}
+    if not ids and not free and not cozy_wanted and not ladder_ids:
         if by_hand:
             set_status_text(state, "Prices are up to date (mesos.watch at most every "
                                    f"{market.MESOS_CACHE_MINUTES} min, MesoWatch every "
@@ -905,6 +1059,15 @@ def start_prices_refresh(state, by_hand=False):
             report["mesos"] = market.fetch_mesos(ids, token, stop=lambda: state.get("closing"))
         if free:
             report["free"] = market.fetch(free, stop=lambda: state.get("closing"))
+        if ladder_ids:
+            report["ladders"] = {}
+            for name, game_id in ladder_ids.items():
+                if state.get("closing"):
+                    break
+                try:
+                    report["ladders"][name] = market.listings(game_id, token)
+                except Exception as error:
+                    report["ladders"][name] = {"error": str(error)}
         if cozy_wanted:
             copy = json.loads(json.dumps(cache))           # the UI keeps reading the old one
             report["cozy"] = (copy, cozy.refresh(cozy_key, copy, wanted,
@@ -913,6 +1076,47 @@ def start_prices_refresh(state, by_hand=False):
 
     state["prices_thread"] = threading.Thread(target=work, daemon=True)
     state["prices_thread"].start()
+
+
+def sell_now_ladders_due(state):
+    """{name: game id} of owned Sell now items whose live listings are older than
+    SELL_NOW_LISTINGS_MINUTES (at most LISTINGS_PER_REFRESH, and only while more than
+    LISTINGS_RESERVE mesos.watch calls are left today). One call each."""
+    left = state.get("mesos_left")
+    if left is not None and left <= LISTINGS_RESERVE:
+        return {}
+    prices = state.get("prices") or {}
+    items = with_box_costs(state, db.list_items(state["con"]))
+    copies = portfolio.copies_by_name(items)
+    due = {}
+    for i in items:
+        if i["status"] != "owned" or not i["game_id"] or i["name"] in due:
+            continue
+        if portfolio.action(i, prices.get(i["name"]), copies.get(i["name"], 1))[0] != "Sell now":
+            continue
+        at, _ = (state.get("ladders") or {}).get(i["name"], (0, None))
+        if time.time() - at >= SELL_NOW_LISTINGS_MINUTES * 60:
+            due[i["name"]] = i["game_id"]
+        if len(due) >= LISTINGS_PER_REFRESH:
+            break
+    return due
+
+
+def scammer_check(state):
+    cache = state.get("cozy") or {}
+    return lambda owner: cozy.scammer(cache, owner)
+
+
+def keep_ladder(state, name, rows):
+    """Work out the playbook for fetched listings, keep it for List at, and save the
+    compact ladder summary (no sellers) for the model."""
+    result = tracker.playbook(rows, state.get("prices", {}).get(name), scammer=scammer_check(state))
+    state.setdefault("ladders", {})[name] = (time.time(), result)
+    try:
+        tracker.save_ladder(state["con"], name, result["summary"])
+    except Exception as error:
+        log_error(f"ladder: could not save for {name}: {error}")
+    return result
 
 
 def load_prices(state):
@@ -963,10 +1167,27 @@ def finish_prices_refresh(state):
     if failed:
         log_error(f"prices: {len(failed)} lookup(s) failed, e.g. {failed[0]}")
     state["prices"] = load_prices(state)
-    owned = db.list_items(state["con"])
+    if "cozy" in report:
+        try:
+            stored = cozy.save_snapshot(state["con"], state["cozy"])
+            if stored:
+                parts.append(f"{stored:,} Cozy prices kept for the model")
+        except Exception as error:
+            log_error(f"cozy: could not keep the snapshot: {error}")
+    for name, rows in (report.get("ladders") or {}).items():
+        if isinstance(rows, dict):
+            failed.append(rows["error"])
+        else:
+            keep_ladder(state, name, rows)
+    if report.get("ladders"):
+        parts.append(f"live listings for {len(report['ladders'])} Sell now item(s)")
+    owned = with_box_costs(state, db.list_items(state["con"]))
     tracker.record_value(state["con"], owned, state["prices"])
-    tracker.record_checks(state["con"], [i["name"] for i in owned if i["status"] == "owned"],
-                          state["prices"])
+    copies = portfolio.copies_by_name(owned)
+    actions = {i["name"]: portfolio.action(i, state["prices"].get(i["name"]),
+                                           copies.get(i["name"], 1))[0]
+               for i in owned if i["status"] == "owned"}
+    tracker.record_checks(state["con"], list(actions), state["prices"], actions=actions)
     text = "Prices: " + "; ".join(parts)
     add_event(state, text)
     set_status_text(state, text + ("." if not failed else f". Failed: {failed[0][:80]}"))
@@ -1023,7 +1244,7 @@ def announce_deals(state):
 
 
 # ----- Watchlist tab -----
-WATCH_COLUMNS = ["Name", "Type", "Target", "Typical", "Lowest ask", "vs typical", "Sales 30d",
+WATCH_COLUMNS = ["Name", "Type", "Target", "Worth", "Lowest ask", "vs worth", "Sales 30d",
                  "Supply", "Cheapest at", "Deal", "Updated"]
 
 
@@ -1129,15 +1350,14 @@ def refresh_watch(state):
         is_deal, why = tracker.deal(row, price)
         deals += is_deal
         where = state.get("where", {}).get(row["name"]) or {}
-        vs = None
-        if price.get("cheapest") and price.get("typical"):
-            vs = (price["cheapest"] / price["typical"] - 1) * 100
+        vs = portfolio.vs_worth(price)
         vs_cell = number_item(vs)
         if vs is not None:
             vs_cell.setText(f"{vs:+.0f}%")
         target = editable_number(number_item(row["target"]))
         cells = [text_item(row["name"]), text_item(portfolio.slot_type(row["game_id"])), target,
-                 price_item(price or None, price.get("typical")), number_item(price.get("cheapest")),
+                 price_item(price or None, portfolio.value_basis(price)[0]),
+                 number_item(price.get("cheapest")),
                  vs_cell, number_item(price.get("sales_30d")), supply_item(price or None),
                  text_item(f"ch {where['channel']}, room {where['room']}"
                            if where.get("channel") else ""),
@@ -1157,7 +1377,8 @@ def refresh_watch(state):
     note = "" if state.get("token") else " Add a mesos.watch token for lowest asks and deals."
     w["watch_status"].setText(f"{len(rows)} watched, {deals} deal(s) now. A deal = cheapest "
                               f"ask at or under your target, or {tracker.DEAL_SHARE * 100:.0f}% "
-                              "under the 30-day typical. Prices update with the inventory "
+                              "under worth and not falling (Buy zone). Prices update with the "
+                              "inventory "
                               f"(same call).{note}")
 
 
@@ -1182,7 +1403,25 @@ def build_boxes_tab(state):
     top.addWidget(new_box)
     top.addWidget(delete_box)
     top.addSpacing(16)
+    w["box_market"] = QLineEdit()
+    w["box_market"].setPlaceholderText("Sold in the market as (for its price)")
+    w["box_market"].setCompleter(name_completer(state, w["box_market"]))
+    w["box_market"].setMinimumWidth(240)
+    w["box_market"].setToolTip("The box's own item name on the market, e.g. a discontinued "
+                               "holiday case. Its price (Cozy 7-day first) becomes the cost of "
+                               "each box; the typed cost is the fallback.")
+    w["box_opened"] = QLineEdit()
+    w["box_opened"].setPlaceholderText("Boxes opened")
+    w["box_opened"].setMaximumWidth(120)
+    w["box_opened"].setToolTip("How many of these boxes you opened. Opened x box price is the "
+                               "cost, split over the items linked to the box (More > Came from "
+                               "box...) by their worth.")
+    top.addWidget(QLabel("Cost"))
     top.addWidget(w["box_cost"])
+    top.addWidget(QLabel("Sold as"))
+    top.addWidget(w["box_market"])
+    top.addWidget(QLabel("Opened"))
+    top.addWidget(w["box_opened"])
     top.addStretch(1)
     layout.addLayout(top)
     add_row = QHBoxLayout()
@@ -1218,6 +1457,8 @@ def build_boxes_tab(state):
     delete_box.clicked.connect(lambda: box_delete(state))
     w["box_pick"].currentIndexChanged.connect(lambda _: refresh_boxes(state, keep=True))
     w["box_cost"].editingFinished.connect(lambda: box_cost_edited(state))
+    w["box_market"].editingFinished.connect(lambda: box_details_edited(state))
+    w["box_opened"].editingFinished.connect(lambda: box_details_edited(state))
     add.clicked.connect(lambda: box_add_item(state))
     w["box_item"].returnPressed.connect(lambda: box_add_item(state))
     w["box_chance"].returnPressed.connect(lambda: box_add_item(state))
@@ -1263,6 +1504,30 @@ def box_cost_edited(state):
     refresh_boxes(state, keep=True)
 
 
+def box_details_edited(state):
+    """Save the box's market name and opened count (cost basis for its items)."""
+    w = state["widgets"]
+    box_id = current_box(state)
+    if box_id is None or state.get("box_loading"):
+        return
+    text = w["box_opened"].text().strip().replace(",", "")
+    if text and not text.isdigit():
+        QMessageBox.warning(state["window"], "Not a count", "Boxes opened: a whole number.")
+        return
+    market_name = w["box_market"].text().strip()
+    if market_name:
+        _, market_name = tracker.game_id_for_name(state.get("names"), market_name)
+    box = next(b for b in tracker.box_list(state["con"]) if b["id"] == box_id)
+    new = (market_name or None, int(text) if text else None)
+    if new == (box.get("market_name"), box.get("opened")):
+        return
+    tracker.box_set(state["con"], box_id, *new)
+    refresh_boxes(state, keep=True)
+    refresh_items(state)
+    if market_name:
+        start_prices_refresh(state)
+
+
 def box_add_item(state):
     w = state["widgets"]
     box_id = current_box(state)
@@ -1300,6 +1565,21 @@ def box_remove_items(state):
     refresh_boxes(state, keep=True)
 
 
+def box_basis_text(state, box):
+    """One line on the box as a cost basis: price used, opened, spent, items linked."""
+    with_box_costs(state, [])
+    info = (state.get("box_summary") or {}).get(box["id"]) or {}
+    if not info.get("price"):
+        return ("Cost basis: no box price yet (give its market name or a cost).")
+    line = (f"Cost basis: {portfolio.short_mesos(info['price'])} a box ({info['from']})"
+            + (f" x {info['opened']} opened = <b>{portfolio.short_mesos(info['spent'])}</b>"
+               if info.get("spent") else ", type how many you opened")
+            + f", split over {info['items']} linked item(s)")
+    if info.get("spent") and not info["items"]:
+        line += " (link items with More > Came from box...)"
+    return line
+
+
 def refresh_boxes(state, keep=False, select=None):
     w = state["widgets"]
     if "box_pick" not in w or state.get("box_loading"):
@@ -1318,6 +1598,8 @@ def refresh_boxes(state, keep=False, select=None):
     box_id = pick.currentData()
     box = next((b for b in boxes if b["id"] == box_id), None)
     w["box_cost"].setText(money(box["cost"]) if box and box["cost"] else "")
+    w["box_market"].setText((box or {}).get("market_name") or "")
+    w["box_opened"].setText(str(box["opened"]) if box and box.get("opened") else "")
     rows = tracker.box_items(state["con"], box_id) if box else []
     prices = state.get("prices", {})
     result = tracker.box_value(rows, prices, box["cost"] if box else None)
@@ -1341,8 +1623,9 @@ def refresh_boxes(state, keep=False, select=None):
                                  "Chances are optional; items without one share the rest "
                                  "equally. Value = sum of chance x 30-day typical price.")
     elif result["ev"] is None:
-        w["box_summary"].setText("No prices yet for this box's items (they're looked up after "
-                                 "you add them).")
+        w["box_summary"].setText(("No prices yet for this box's items (they're looked up after "
+                                  "you add them)." if rows else "Add what the box can give to "
+                                  "see its expected value.") + "<br>" + box_basis_text(state, box))
     else:
         bits = [f"<b>Expected value per box: {result['ev']:,.0f}</b> "
                 f"({portfolio.short_mesos(result['ev'])})",
@@ -1357,6 +1640,7 @@ def refresh_boxes(state, keep=False, select=None):
                 bits.append(f"{result['profit_chance'] * 100:.0f}% chance one box is worth more "
                             "than it costs")
         text = " &nbsp;&middot;&nbsp; ".join(bits)
+        text += "<br>" + box_basis_text(state, box)
         if result["note"]:
             text += f"<br><span style='color:{theme.WARN}'>{result['note']}</span>"
         w["box_summary"].setText(text)
@@ -1593,28 +1877,30 @@ def show_listings(state, item=None):
     dialog.resize(720, 460)
     layout = QVBoxLayout(dialog)
     price = state.get("prices", {}).get(item["name"]) or {}
+    worth, _ = portfolio.value_basis(price)
+    play = keep_ladder(state, item["name"], rows)
+    refresh_items(state)
     layout.addWidget(QLabel(
         f"<b>{item['name']}</b> &nbsp; {len(rows)} listing(s) now, cheapest first. "
-        f"30-day typical {portfolio.short_mesos(price.get('typical')) or '?'}"
+        f"Worth {portfolio.short_mesos(worth) or '?'} ({portfolio.value_label(price) or 'no price'})"
         + (f", {price['sales_30d']:,} sales in 30 days" if price.get("sales_30d") else "")
-        + ". Live from mesos.watch; not saved."))
-    advice = QLabel(tracker.sell_advice(price)["text"])
+        + ". Live from mesos.watch; only a price summary is kept, no sellers."))
+    advice = QLabel(play["text"])
     advice.setWordWrap(True)
+    advice.setStyleSheet(f"color: {theme.WARN if play['ladder']['outliers'] else theme.ACCENT};")
     layout.addWidget(advice)
-    high = tracker.list_high(rows, price)
-    if high.get("text"):
-        hint = QLabel(high["text"])
-        hint.setWordWrap(True)
-        hint.setStyleSheet(f"color: {theme.WARN if high.get('warning') else theme.ACCENT};")
-        layout.addWidget(hint)
+    skipped = {i: f"Outlier: {g:.0f}% under the next asks, skipped" for i, _, g in
+               play["ladder"]["outliers"]}
+    used = {i for i, _, _ in play["ladder"]["asks"]}
     table = QTableWidget(len(rows), 6)
-    table.setHorizontalHeaderLabels(["Price", "Ch", "Room", "Shop", "Seller", "Listed"])
+    table.setHorizontalHeaderLabels(["Price", "Ch", "Room", "Shop", "Seller",
+                                     "Seen" if any(r.get("seen_at") for r in rows) else "Listed"])
     align_headers(table)
     table.verticalHeader().setVisible(False)
     table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-    now = datetime.now().timestamp()
     for r, row in enumerate(rows):
-        hours = (now - row["listed_at"]) / 3600 if row.get("listed_at") else None
+        age = tracker.age_minutes(row)
+        hours = None if age is None else age / 60
         values = [number_item(row["price"]), number_item(row["channel"]), number_item(row["room"]),
                   text_item(row["title"]), text_item(row["owner"]),
                   text_item("" if hours is None else f"{hours:.0f} h ago" if hours >= 1
@@ -1632,9 +1918,16 @@ def show_listings(state, item=None):
             values[4].setForeground(QBrush(QColor(colour)))
         for c, cell in enumerate(values):
             table.setItem(r, c, cell)
-            if r == high.get("under"):
-                cell.setToolTip("List high goes just under this listing.")
+            if r == play.get("under"):
+                cell.setToolTip(f"List at ({play['case']}) goes just under this listing.")
                 cell.setForeground(QBrush(QColor(theme.ACCENT)))
+            elif r in skipped:
+                cell.setToolTip(skipped[r])
+                cell.setForeground(QBrush(QColor(theme.WARN)))
+            elif r not in used and not flagged:
+                cell.setToolTip(f"Not seen in the last {tracker.FRESH_MINUTES} min: probably "
+                                "sold, so it doesn't set the price.")
+                cell.setForeground(QBrush(QColor(theme.MUTED)))
     table.resizeColumnsToContents()
     layout.addWidget(table)
     buttons = QDialogButtonBox(QDialogButtonBox.Close)
@@ -1688,17 +1981,49 @@ def mark_selected(state, status):
             except ValueError:
                 QMessageBox.warning(state["window"], "Not a price",
                                     "Type a number like 2500000, 2.5m or 95k (or leave it empty).")
+    rung = None
+    if status == "sold":
+        rungs = ["Don't remember", "Lowest", "Top 3", "Top 5", "Other"]
+        choice, ok = QInputDialog.getItem(
+            state["window"], "Mark sold", "Where was it listed? (helps learn which pricing "
+            "sells fastest and for most)", rungs, 0, False)
+        if not ok:
+            return
+        rung = None if choice == rungs[0] else choice.lower()
     reason, ok = QInputDialog.getText(state["window"], f"Mark {status}",
                                       f"Mark {len(ids)} item(s) as {status}. Note (optional):")
     if not ok:
         return
     for item_id in ids:
         if status == "sold":
-            db.mark_sold(state["con"], item_id, price, reason or status)
+            db.mark_sold(state["con"], item_id, price, reason or status, rung)
         else:
             db.set_status(state["con"], item_id, status, reason or status)
     refresh_items(state)
     refresh_history(state)
+
+
+def set_selected_box(state):
+    """Link the selected items to the box (case) they came out of, so its cost
+    counts against their profit."""
+    ids = selected_any_ids(state)
+    if not ids:
+        QMessageBox.information(state["window"], "Came from box", "Select items first.")
+        return
+    boxes = tracker.box_list(state["con"])
+    if not boxes:
+        QMessageBox.information(state["window"], "Came from box",
+                                "Make the box first in the Boxes tab (New box...).")
+        return
+    names = ["(not from a box)"] + [b["name"] for b in boxes]
+    choice, ok = QInputDialog.getItem(state["window"], "Came from box",
+                                      f"Which box did these {len(ids)} item(s) come out of?",
+                                      names, 1, False)
+    if not ok:
+        return
+    box_id = next((b["id"] for b in boxes if b["name"] == choice), None)
+    db.set_box(state["con"], ids, box_id)
+    refresh_items(state)
 
 
 def delete_selected(state):
@@ -2342,6 +2667,8 @@ def build_window(state):
     more.setObjectName("ghost")
     more_menu = QMenu(more)
     stamped = more_menu.addAction("Mark stamped")
+    from_box = more_menu.addAction("Came from box...")
+    from_box.setToolTip("Link the selected items to the box they came out of (cost basis)")
     more_menu.addSeparator()
     delete = more_menu.addAction("Delete selected\tDel")
     delete.setToolTip("Delete the selected items for good (mistaken hovers, test data)")
@@ -2432,17 +2759,22 @@ def build_window(state):
         "the list updates (at start-up, or with 'Update item list').</p>"
         "<p><b>Categories and value</b>: each item can be <b>Flip</b> (bought with mesos to "
         "resell: profit = sale - price paid), <b>Held: pure</b> (drops, opened NX boxes: no "
-        "mesos paid, so the whole sale is profit), <b>Investment</b> (held for a later peak) or "
+        "mesos paid, or the boxes' cost when linked: More > Came from box...), <b>Investment</b> (held for a later peak) or "
         "<b>Keep</b> (not for sale). Select items and use <b>Category</b>; 'Use suggestions' "
         "fills them in from Source and Price paid. Prices accept 2.5m / 95k.</p>"
         "<p><b>Market prices</b>: with a mesos.watch token (below), live prices for all owned "
         "items in one call (30-day typical, sales, listings, cheapest ask), at most every 15 "
         "min. MesoWatch's free API adds the 7-day trend and item links (each item at most every "
         "4 h). Only items you own; one snapshot a day is kept on this PC as your own price log "
-        "(never shared). <b>Action</b>: <i>Sell now</i> (asking well above usual and it sells "
-        "easily), <i>Watch</i> "
-        "(falling), <i>Hold</i>; after 7 logged days, <i>Sell / Buy zone</i>. Hover a cell for "
-        "the reasons. <b>Listings</b> shows the current Free Market listings for one item. "
+        "(never shared). Columns are grouped: <b>Worth</b> (Value, Cozy 7-day first), "
+        "<b>Trend (Cozy)</b> (7d / 1d change, chart with the last 7 days shaded), <b>Market "
+        "now</b> (lowest ask, vs worth, List at). <b>Action</b> (rules v2): <i>Sell now</i> "
+        "(it sells easily, the lowest ask is 10%+ over worth and the 7d trend is up), "
+        "<i>Watch</i> (7d trend -10% or worse), else <i>Hold</i>. Hover a cell for the reasons. "
+        "<b>Listings</b> shows the live listings for one item and the List at playbook: "
+        "listings not seen in 15 min and outliers (10%+ under the next asks) are skipped; quick "
+        "sale under the lowest, top 3 / top 5 overnight while rising, near worth for slow "
+        "items. "
         "<b>Season</b> is a flag only (guessed from the name in italics; type a season or "
         "'no season' in Tags): nothing acts on it.</p>"
         f"<p><small>{item_names.CREDIT}. Prices from mesos.watch (your plan) and MesoWatch "
@@ -2575,6 +2907,7 @@ def build_window(state):
     w["items"].itemChanged.connect(lambda item: on_item_edited(state, item))
     sold.clicked.connect(lambda: mark_selected(state, "sold"))
     stamped.triggered.connect(lambda: mark_selected(state, "stamped"))
+    from_box.triggered.connect(lambda: set_selected_box(state))
     update_names.clicked.connect(lambda: start_names_refresh(state))
     delete.triggered.connect(lambda: delete_selected(state))
     clear.triggered.connect(lambda: clear_all_items(state))

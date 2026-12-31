@@ -277,20 +277,36 @@ def main():
     check("no id", portfolio.slot_type(None), "")
     dec30 = datetime(2026, 12, 30)
     owned = {"name": "Black Cat Beanie", "status": "owned", "category": "pure"}
-    hot = {"typical": 163_000, "premium": 44, "sales_30d": 3827}
-    check("asking +44%, sells easily: Sell now",
+    # Rules v2 (PRICING-PLAN.md): Sell now = moves, lowest ask >= +10% vs worth, 7d up.
+    hot = {"typical": 163_000, "cozy7": 200_000, "cheapest": 230_000, "cozy_change7": 0.20,
+           "premium": 44, "sales_30d": 3827}
+    check("vs worth: 230k ask on 200k worth", round(portfolio.vs_worth(hot)), 15)
+    check("trend comes from Cozy's 7-day change", portfolio.momentum(hot), 20.0)
+    check("no Cozy change: MesoWatch 7-day", portfolio.momentum({"trend7d": -4}), -4)
+    check("premium alone is no trend any more", portfolio.momentum({"premium": 44}), None)
+    check("asks +15% over worth, rising, sells easily: Sell now",
           portfolio.action(owned, hot, 1, dec30)[0], "Sell now")
-    calm = {"typical": 100_000, "premium": 3, "sales_30d": 900}
+    check("asks over worth but trend down: Hold",
+          portfolio.action(owned, {**hot, "cozy_change7": -0.05}, 1, dec30)[0], "Hold")
+    check("rising but ask only +5% over worth: Hold",
+          portfolio.action(owned, {**hot, "cheapest": 210_000}, 1, dec30)[0], "Hold")
+    check("Cozy weekly sales count as moving",
+          portfolio.liquid({"cozy_sales_week": 12}), True)
+    check("few sales on both: not moving",
+          portfolio.liquid({"sales_30d": 4, "cozy_sales_week": 2}), False)
+    calm = {"typical": 100_000, "cheapest": 101_000, "cozy_change7": 0.03, "sales_30d": 900}
     check("steady, 2 copies: Hold (no Sell spare)", portfolio.action(owned, calm, 2, dec30)[0],
           "Hold")
     check("steady, 1 copy: Hold", portfolio.action(owned, calm, 1, dec30)[0], "Hold")
-    check("falling: Watch", portfolio.action(owned, {**calm, "premium": -20}, 1, dec30)[0],
-          "Watch")
+    check("falling -12% in 7 days: Watch",
+          portfolio.action(owned, {**calm, "cozy_change7": -0.12}, 1, dec30)[0], "Watch")
+    check("-8% is not falling yet: Hold",
+          portfolio.action(owned, {**calm, "cozy_change7": -0.08}, 1, dec30)[0], "Hold")
     check("holiday name is no reason to sell (no seasons)", portfolio.action(
         {**owned, "name": "Snowman Padded Jacket"}, calm, 1, dec30)[0], "Hold")
     check("thin market: Hold with a note", portfolio.action(
         owned, {**hot, "sales_30d": 4}, 1, dec30), ("Hold",
-        "cheapest listing +44% vs 30-day typical; 4 sales in 30 days; "
+        "+20% in 7 days; lowest ask +15% vs worth; 4 sales in 30 days; "
         "few sales: may take time to sell"))
     check("keep", portfolio.action({**owned, "category": "keep"}, hot, 3, dec30)[0], "Keep")
 
@@ -363,8 +379,98 @@ def main():
     advice = tracker.sell_advice({"typical": 163_000, "cheapest": 234_999, "listings": 44,
                                   "sales_30d": 3827})
     check("sell advice: list at", advice["list_at"], 233_000)
-    check("sell advice: below-usual warning", "below its usual" in tracker.sell_advice(
-        {"typical": 200_000, "cheapest": 150_000})["text"], True)
+    check("sell advice: quick case", advice["case"], "quick: under lowest")
+    check("sell advice: under-worth warning", "under worth" in tracker.sell_advice(
+        {"typical": 200_000, "cheapest": 150_000, "sales_30d": 900})["text"], True)
+    slow = tracker.sell_advice({"typical": 200_000, "cheapest": 150_000, "sales_30d": 4})
+    check("sell advice: slow item lists near worth", (slow["list_at"], slow["case"]),
+          (200_000, "slow: near worth"))
+
+    print("Selling playbook (live listings):")
+    now = datetime(2026, 12, 31, 12, 0)
+    t = now.timestamp()
+
+    def rows(*pairs):           # (price, minutes ago)
+        return [{"price": p, "listed_at": t - m * 60, "owner": f"s{i}"}
+                for i, (p, m) in enumerate(pairs)]
+    moving = {"typical": 200_000, "cozy7": 200_000, "sales_30d": 900, "cozy_change7": -0.02}
+    ladder = rows((205_000, 3), (210_000, 5), (212_000, 2), (215_000, 9), (220_000, 1))
+    quick = tracker.playbook(ladder, moving, now)
+    check("quick sale: under the lowest fresh ask", (quick["list_at"], quick["case"]),
+          (203_000, "quick: under lowest"))
+    check("says how fresh", "seen 3 min ago" in quick["text"], True)
+    stale = tracker.playbook(rows((190_000, 40), *[(p, 2) for p in
+                                                   (205_000, 210_000, 212_000, 215_000)]),
+                             moving, now)
+    check("40-min-old lowest is skipped (probably sold)", stale["list_at"], 203_000)
+    check("...and said so", "older than 15 min" in stale["text"], True)
+    bait = tracker.playbook(rows((150_000, 1), (205_000, 3), (210_000, 2), (212_000, 4),
+                                 (215_000, 5)), moving, now)
+    check("outlier 150k (27% under the next four) skipped", bait["list_at"], 203_000)
+    check("...gap recorded for the model", round(bait["summary"]["outlier_gap"]), 29)
+    small = tracker.playbook(rows((198_000, 1), (205_000, 3), (210_000, 2), (212_000, 4)),
+                             moving, now)
+    check("a small undercut (5%) is not an outlier", small["list_at"], 197_000)
+    scam = tracker.playbook(ladder, moving, now, scammer=lambda o: o == "s0")
+    check("scammer-listed seller left out", scam["list_at"], 208_000)
+    rising = tracker.playbook(ladder, {**moving, "cozy_change7": 0.15}, now)
+    check("rising: overnight in the top 3", (rising["list_at"], rising["case"], rising["top5"]),
+          (210_000, "overnight: top 3", 218_000))
+    check("...row 3 is the one to go under", rising["under"], 2)
+    slowp = tracker.playbook(ladder, {**moving, "sales_30d": 3}, now)
+    check("slow item: near worth (or under the lowest if higher)",
+          (slowp["list_at"], slowp["case"]), (203_000, "slow: near worth"))
+    nofresh = tracker.playbook(rows((205_000, 60)), moving, now)
+    check("nothing fresh: worth", (nofresh["list_at"], nofresh["case"]),
+          (200_000, "no fresh listings"))
+    untimed = tracker.playbook([{"price": 205_000}, {"price": 210_000}], moving, now)
+    check("no times known: freshness not checked", (untimed["list_at"],
+          "times unknown" in untimed["text"]), (203_000, True))
+    check("ISO last-seen time read", tracker.age_minutes(
+        {"seen_at": "2026-12-31T11:50:00"}, now), 10.0)
+    check("summary for the ladders table", (quick["summary"]["lowest"],
+          quick["summary"]["third"], quick["summary"]["fresh"]), (205_000, 212_000, 5))
+
+    print("Box cost basis (Dec 31: the case is the base cost):")
+    boxes = [{"id": 1, "name": "Holiday Case", "market_name": "Holiday Case Item", "cost": 1_000_000,
+              "opened": 4},
+             {"id": 2, "name": "Old Box", "market_name": None, "cost": 300_000, "opened": 2},
+             {"id": 3, "name": "No count", "market_name": None, "cost": 500_000, "opened": None}]
+    box_prices = {"Holiday Case Item": {"typical": 2_000_000, "cozy7": 2_500_000},
+                  "A": {"typical": 6_000_000, "cozy7": 6_000_000},
+                  "B": {"typical": 2_000_000, "cozy7": 2_000_000}}
+    check("box priced from the market (Cozy 7d)", tracker.box_price(boxes[0], box_prices),
+          (2_500_000, "market, Cozy 7d"))
+    check("unlisted box: the typed cost", tracker.box_price(boxes[1], box_prices),
+          (300_000, "typed in"))
+    linked = [{"id": 10, "name": "A", "status": "owned", "box_id": 1, "category": "pure"},
+              {"id": 11, "name": "B", "status": "sold", "box_id": 1, "category": "pure"},
+              {"id": 12, "name": "C", "status": "owned", "box_id": 2},
+              {"id": 13, "name": "D", "status": "owned", "box_id": 2},
+              {"id": 14, "name": "E", "status": "owned", "box_id": 3},
+              {"id": 15, "name": "A", "status": "removed", "box_id": 1}]
+    costs, summary = tracker.box_costs(boxes, linked, box_prices)
+    check("4 cases x 2.5m = 10m spent", summary[1]["spent"], 10_000_000)
+    check("split by worth: 6m item carries 75%", (costs[10], costs[11]), (7_500_000, 2_500_000))
+    check("no prices: equal shares", (costs[12], costs[13]), (300_000, 300_000))
+    check("no opened count: no cost", 14 in costs, False)
+    check("removed items take no share", 15 in costs, False)
+    pure_from_box = {**linked[0], "box_cost": costs[10]}
+    check("pure item from a box: cost is its box share", portfolio.cost(pure_from_box), 7_500_000)
+    check("...profit against it", portfolio.profit(pure_from_box, box_prices),
+          (-1_500_000, "unrealised"))
+    check("pure item not from a box: still 0", portfolio.cost({"category": "pure"}), 0.0)
+    check("a price paid beats the box share", portfolio.cost(
+        {"category": "flip", "price_paid": 5_000_000, "box_cost": 1}), 5_000_000)
+
+    print("Buy zone (watchlist, rules v2):")
+    check("15% under worth, not falling: Buy zone", tracker.deal(
+        {"target": None}, {"cheapest": 170_000, "typical": 150_000, "cozy7": 200_000})[0], True)
+    check("under worth but falling: not yet", tracker.deal(
+        {"target": None}, {"cheapest": 170_000, "typical": 150_000, "cozy7": 200_000,
+                           "cozy_change7": -0.2}), (False, "under worth but falling -20% in 7 days"))
+    check("10% under worth: no", tracker.deal(
+        {"target": None}, {"cheapest": 180_000, "typical": 150_000, "cozy7": 200_000})[0], False)
 
     print("Database:")
     with tempfile.TemporaryDirectory() as folder:
@@ -390,9 +496,25 @@ def main():
         check("copies with a category count as detailed", len(groups[("Dark Seraphim", "k1")]), 2)
         db.update_item(con, 2, "price_paid", "1.2m")
         check("price typed as 1.2m", db.list_items(con)[1]["price_paid"], 1_200_000)
-        db.mark_sold(con, 1, 2_100_000, "sold on FM")
+        db.mark_sold(con, 1, 2_100_000, "sold on FM", rung="top 3")
         item = {i["id"]: i for i in db.list_items(con, show_removed=True)}[1]
         check("sold with price", (item["status"], item["sold_price"]), ("sold", 2_100_000))
+        check("...and the rung it was listed on", item["listed_rung"], "top 3")
+        db.set_box(con, [2], 7)
+        check("item linked to a box", db.list_items(con)[0]["box_id"], 7)
+        box_cols = {r["name"] for r in con.execute("PRAGMA table_info(boxes)")}
+        check("boxes gain market name and opened", {"market_name", "opened"} <= box_cols, True)
+        tracker.save_ladder(con, "Dark Seraphim", quick["summary"], now)
+        row = dict(con.execute("SELECT * FROM ladders").fetchone())
+        check("ladder summary saved, no sellers", (row["lowest"], row["fresh"],
+                                                   "owner" in row), (205_000, 5, False))
+        tracker.record_checks(con, ["Dark Seraphim"], {"Dark Seraphim": {
+            "typical": 1, "cozy7": 2, "cozy_change7": 0.1, "listings": 9, "sales_30d": 40}},
+            now, actions={"Dark Seraphim": "Hold"})
+        row = dict(con.execute("SELECT * FROM value_checks").fetchone())
+        check("checks keep change, listings, sales and the Action",
+              (row["cozy_change7"], row["mesos_listings"], row["mesos_sales30"], row["action"]),
+              (0.1, 9, 40, "Hold"))
         events = [r["event"] for r in db.list_history(con)]
         check("history has category edits and the sale", ("sold" in events,
                                                           events.count("edited") >= 2), (True, True))
