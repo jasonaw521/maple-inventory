@@ -24,6 +24,7 @@ BORDER = "#5c4128"      # plank edges
 HAIRLINE = "#30221a"    # row separators
 GOLD = "#e9b949"        # gold trim (logo letters)
 GOLD_DARK = "#a8781f"
+SCROLL_HANDLE = "#7a5a3a"     # scrollbar handle at rest: lighter than BORDER, visible
 TEXT = "#f2e4c4"        # parchment
 MUTED = "#b09878"       # faded ink
 ACCENT = "#e9b949"      # gold: primary actions, highlights
@@ -117,11 +118,19 @@ QHeaderView::section {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop
 QHeaderView::section:hover {{ color: {TEXT}; }}
 QTableCornerButton::section {{ background: {PANEL_TOP}; border: none; }}
 
-QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
-QScrollBar::handle:vertical {{ background: {BORDER}; border-radius: 4px; min-height: 30px; }}
-QScrollBar::handle:vertical:hover {{ background: {GOLD_DARK}; }}
-QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
-QScrollBar::handle:horizontal {{ background: {BORDER}; border-radius: 4px; min-width: 30px; }}
+/* Scrollbars: a visible groove and a clearly visible handle at rest, gold on hover, and
+   bright gold with a light outline while dragged, so it's clear the bar is grabbed. */
+QScrollBar:vertical {{ background: {PANEL_2}; width: 14px; margin: 0; border-left: 1px solid {HAIRLINE}; }}
+QScrollBar::handle:vertical {{ background: {SCROLL_HANDLE}; border-radius: 5px; min-height: 36px;
+    margin: 2px; border: 1px solid {BORDER}; }}
+QScrollBar::handle:vertical:hover {{ background: {GOLD_DARK}; border: 1px solid {GOLD}; }}
+QScrollBar::handle:vertical:pressed {{ background: {GOLD}; border: 2px solid {TEXT}; }}
+QScrollBar:horizontal {{ background: {PANEL_2}; height: 14px; margin: 0; border-top: 1px solid {HAIRLINE}; }}
+QScrollBar::handle:horizontal {{ background: {SCROLL_HANDLE}; border-radius: 5px; min-width: 48px;
+    margin: 2px; border: 1px solid {BORDER}; }}
+QScrollBar::handle:horizontal:hover {{ background: {GOLD_DARK}; border: 1px solid {GOLD}; }}
+QScrollBar::handle:horizontal:pressed {{ background: {GOLD}; border: 2px solid {TEXT}; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 QScrollArea {{ border: none; background: transparent; }}
 
