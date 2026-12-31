@@ -874,7 +874,8 @@ def with_box_costs(state, items):
         state["box_summary"] = {}
         return items
     costs, summary = tracker.box_costs(boxes, db.list_items(con, show_removed=True),
-                                       state.get("prices", {}))
+                                       state.get("prices", {}),
+                                       state["settings"].get("stamp_value"))
     names = {b["id"]: b["name"] for b in boxes}
     for box_id, info in summary.items():
         info["name"] = names[box_id]
@@ -1463,6 +1464,14 @@ def build_boxes_tab(state):
                                "one box per linked item. Extra boxes' cost is shared by worth.")
     top.addWidget(QLabel("Cost"))
     top.addWidget(w["box_cost"])
+    w["box_stamps"] = QLineEdit()
+    w["box_stamps"].setPlaceholderText("stamps")
+    w["box_stamps"].setMaximumWidth(80)
+    w["box_stamps"].setToolTip("Cost in Aurora Stamps (the Aurora crate is 20). Stamps x your stamp "
+                               "value is the box price, unless a mesos cost is typed.")
+    top.addWidget(QLabel("or"))
+    top.addWidget(w["box_stamps"])
+    top.addWidget(QLabel("stamps"))
     top.addWidget(QLabel("Sold as"))
     top.addWidget(w["box_market"])
     top.addWidget(QLabel("Opened"))
@@ -1482,6 +1491,15 @@ def build_boxes_tab(state):
     for widget in (w["box_item"], w["box_chance"], add):
         add_row.addWidget(widget)
     add_row.addStretch(1)
+    w["stamp_value"] = QLineEdit()
+    w["stamp_value"].setPlaceholderText("mesos per stamp")
+    w["stamp_value"].setMaximumWidth(140)
+    w["stamp_value"].setToolTip("What one Aurora Stamp is worth in mesos now (the going trash-NX "
+                                "rate). Used for every box with a stamp cost; update it as the "
+                                "rate moves.")
+    add_row.addWidget(QLabel("Stamp value"))
+    add_row.addWidget(w["stamp_value"])
+    add_row.addSpacing(16)
     add_row.addWidget(remove)
     layout.addLayout(add_row)
     w["box_summary"] = QLabel()
@@ -1503,6 +1521,8 @@ def build_boxes_tab(state):
     w["box_pick"].currentIndexChanged.connect(lambda _: refresh_boxes(state, keep=True))
     w["box_cost"].editingFinished.connect(lambda: box_cost_edited(state))
     w["box_market"].editingFinished.connect(lambda: box_details_edited(state))
+    w["box_stamps"].editingFinished.connect(lambda: box_stamps_edited(state))
+    w["stamp_value"].editingFinished.connect(lambda: stamp_value_edited(state))
     w["box_opened"].editingFinished.connect(lambda: box_details_edited(state))
     add.clicked.connect(lambda: box_add_item(state))
     w["box_item"].returnPressed.connect(lambda: box_add_item(state))
@@ -1547,6 +1567,39 @@ def box_cost_edited(state):
     box = next(b for b in tracker.box_list(state["con"]) if b["id"] == box_id)
     tracker.box_save(state["con"], box["name"], cost, box["note"])
     refresh_boxes(state, keep=True)
+
+
+def box_stamps_edited(state):
+    """Save the box's cost in stamps (blank = none, stored as 0 so it stays blank)."""
+    box_id = current_box(state)
+    if box_id is None or state.get("box_loading"):
+        return
+    text = state["widgets"]["box_stamps"].text().strip()
+    try:
+        stamps = float(text) if text else 0.0
+    except ValueError:
+        QMessageBox.warning(state["window"], "Not a number", "Stamps: a number like 20.")
+        return
+    tracker.box_set_stamps(state["con"], box_id, stamps)
+    refresh_boxes(state, keep=True)
+    refresh_items(state)
+
+
+def stamp_value_edited(state):
+    """Save the stamp value (mesos per Aurora Stamp, the going trash-NX rate)."""
+    if state.get("box_loading"):
+        return
+    try:
+        value = portfolio.parse_mesos(state["widgets"]["stamp_value"].text())
+    except ValueError:
+        QMessageBox.warning(state["window"], "Not a price", "Stamp value: mesos, like 15000 or 15k.")
+        return
+    if value == state["settings"].get("stamp_value"):
+        return
+    state["settings"]["stamp_value"] = value
+    overlay.save_settings(state["settings"])
+    refresh_boxes(state, keep=True)
+    refresh_items(state)
 
 
 def box_details_edited(state):
@@ -1646,6 +1699,9 @@ def refresh_boxes(state, keep=False, select=None):
     box = next((b for b in boxes if b["id"] == box_id), None)
     w["box_cost"].setText(money(box["cost"]) if box and box["cost"] else "")
     w["box_market"].setText((box or {}).get("market_name") or "")
+    w["box_stamps"].setText(f"{box['stamps']:g}" if box and box.get("stamps") else "")
+    value = state["settings"].get("stamp_value")
+    w["stamp_value"].setText(money(value) if value else "")
     w["box_opened"].setText(str(box["opened"]) if box and box.get("opened") else "")
     rows = tracker.box_items(state["con"], box_id) if box else []
     prices = dict(state.get("prices", {}))

@@ -29,7 +29,8 @@ NEW_ITEM_COLUMNS = {"game_id": "INTEGER", "category": "TEXT", "tags": "TEXT",
                     "box_id": "INTEGER",          # the box (case) it came out of
                     "listed_rung": "TEXT"}        # where it was listed when sold: lowest / top 3 ...
 NEW_BOX_COLUMNS = {"market_name": "TEXT",         # the box as a tradable item, for its price
-                   "opened": "INTEGER"}           # how many of these boxes were opened
+                   "opened": "INTEGER",           # how many of these boxes were opened
+                   "stamps": "REAL"}              # cost in Aurora Stamps (Aurora crate: 20)
 NEW_CHECK_COLUMNS = {"cozy_change7": "REAL", "cozy_basis": "TEXT", "cozy_window": "TEXT",
                      "cozy_sales_week": "INTEGER", "cozy_listings": "INTEGER",
                      "mesos_listings": "INTEGER", "mesos_sales30": "INTEGER", "action": "TEXT"}

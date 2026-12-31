@@ -207,6 +207,10 @@ The user: boxes should fill themselves, not be typed in.
   Nexon's news" with the post link). Items not linked yet are linked to the crate listing
   them (the latest crate released on or before they were first seen, if several do).
   "Came from box... > (not from a box)" is kept (stored as box 0); typed chances survive.
+- **Box price, what you type wins (the user, Dec 31):** a mesos cost typed in, else the
+  box's cost in **stamps x the stamp value** (one setting: mesos per Aurora Stamp, the going
+  trash-NX rate; the Aurora crate is 20 stamps, filled in automatically), else the crate's
+  market price (Cozy 7-day first).
 - **Cost:** a crate gives one item, so **each linked item costs one crate price**. A typed
   "Opened" count above the linked items (crates turned into stamps or thrown away) adds the
   extra crates' cost, shared by worth.

@@ -171,19 +171,33 @@ def box_value(rows, prices, cost=None):
     return result
 
 
-def box_price(box, prices):
-    """(mesos for one box, where from) : the box's own market price when it trades
-    (its market_name looked up like any item: Value, so Cozy 7-day first), else the
-    cost typed in, else (None, "")."""
+AURORA_STAMPS = 20      # the Aurora crate costs 20 Aurora Stamps (Jason, Dec 31)
+
+
+def box_price(box, prices, stamp_value=None):
+    """(mesos for one box, where from), the first that applies (what you type wins):
+    - a cost typed in (mesos);
+    - its cost in stamps x your stamp value (the going trash-NX rate per stamp);
+    - the box's own market price (its market_name priced like any item: Cozy 7-day
+      first);
+    else (None, "")."""
     import portfolio
+    if box.get("cost"):
+        return box["cost"], "typed in"
+    if box.get("stamps") and stamp_value:
+        return box["stamps"] * stamp_value, \
+            f"{box['stamps']:g} stamps x {stamp_value:,.0f}"
     market_name = box.get("market_name")
     if market_name:
         worth, _ = portfolio.value_basis(prices.get(market_name))
         if worth:
             return worth, f"market, {portfolio.value_label(prices.get(market_name))}"
-    if box.get("cost"):
-        return box["cost"], "typed in"
     return None, ""
+
+
+def box_set_stamps(con, box_id, stamps):
+    with con:
+        con.execute("UPDATE boxes SET stamps = ? WHERE id = ?", (stamps, box_id))
 
 
 def box_set(con, box_id, market_name=None, opened=None):
@@ -192,7 +206,7 @@ def box_set(con, box_id, market_name=None, opened=None):
                     (market_name or None, opened, box_id))
 
 
-def box_costs(boxes, items, prices):
+def box_costs(boxes, items, prices, stamp_value=None):
     """Cost basis of items that came out of boxes (Jason, Dec 31: the case's market
     price is the base cost of an NX item). A crate gives one item, so each linked
     item costs one box price; if more boxes were opened than items are linked
@@ -208,7 +222,7 @@ def box_costs(boxes, items, prices):
     costs, summary = {}, {}
     for box in boxes:
         linked = by_box.get(box["id"], [])
-        price, where = box_price(box, prices)
+        price, where = box_price(box, prices, stamp_value)
         opened = max(box.get("opened") or 0, len(linked))
         extra = opened - len(linked)
         spent = price * opened if price and opened else None
@@ -237,13 +251,17 @@ def box_sync(con, crates, names=None):
         for name, crate in crates.items():
             row = con.execute("SELECT id, market_name FROM boxes WHERE name = ?", (name,)).fetchone()
             if row is None:
-                con.execute("INSERT INTO boxes (name, note, created_at, market_name) "
-                            "VALUES (?, ?, ?, ?)",
+                con.execute("INSERT INTO boxes (name, note, created_at, market_name, stamps) "
+                            "VALUES (?, ?, ?, ?, ?)",
                             (name, f"{CRATE_NOTE} ({crate.get('date')}): {crate.get('url')}",
-                             now_text(), name))
+                             now_text(), name,
+                             AURORA_STAMPS if name.lower().startswith("aurora") else None))
                 row = con.execute("SELECT id, market_name FROM boxes WHERE name = ?",
                                   (name,)).fetchone()
             ids[name] = row[0]
+            if name.lower().startswith("aurora"):   # NULL only: a cleared field is stored as 0
+                con.execute("UPDATE boxes SET stamps = ? WHERE id = ? AND stamps IS NULL",
+                            (AURORA_STAMPS, row[0]))
             rates = crate.get("rates")
             if rates:
                 # Nexon's official rates: the box's list and chances follow the current list

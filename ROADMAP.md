@@ -225,3 +225,4 @@ friends), packaging, CSV export (trivial, any time). Cozy Markets source: when t
   the crate). First real run: 5 crates, all 26 owned names matched. Listings window sortable.
 - **Official crate rates** from each update's "reward rates" post: chances for all 6 crates;
   every owned item has its crate and rate.
+- **Typed box costs win; stamp costs:** Aurora crate = 20 stamps x your stamp value (Boxes tab).

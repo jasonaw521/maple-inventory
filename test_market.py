@@ -439,8 +439,16 @@ def main():
     box_prices = {"Holiday Case Item": {"typical": 2_000_000, "cozy7": 2_500_000},
                   "A": {"typical": 6_000_000, "cozy7": 6_000_000},
                   "B": {"typical": 2_000_000, "cozy7": 2_000_000}}
-    check("box priced from the market (Cozy 7d)", tracker.box_price(boxes[0], box_prices),
-          (2_500_000, "market, Cozy 7d"))
+    check("a typed cost wins over the market", tracker.box_price(boxes[0], box_prices),
+          (1_000_000, "typed in"))
+    check("no typed cost: the market (Cozy 7d)", tracker.box_price(
+        {**boxes[0], "cost": None}, box_prices), (2_500_000, "market, Cozy 7d"))
+    aurora = {"id": 9, "name": "Aurora Mystery Fashion Crate", "cost": None, "stamps": 20,
+              "market_name": "Aurora Mystery Fashion Crate"}
+    check("Aurora: 20 stamps x your stamp value", tracker.box_price(aurora, box_prices, 15_000),
+          (300_000, "20 stamps x 15,000"))
+    check("no stamp value yet: no price", tracker.box_price(aurora, box_prices), (None, ""))
+    boxes[0] = {**boxes[0], "cost": None}
     check("unlisted box: the typed cost", tracker.box_price(boxes[1], box_prices),
           (300_000, "typed in"))
     linked = [{"id": 10, "name": "A", "status": "owned", "box_id": 1, "category": "pure"},
