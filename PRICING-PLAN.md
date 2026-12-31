@@ -178,30 +178,44 @@ Chart (Cozy's 30-day history). The row is hard to read, and Trend and Action res
   rung (lowest / top 3 / top 5 / other).
 - Not built yet: the Events list (news by hand); "listed at / listed on" for Mark sold.
 
-## Automatic boxes (proposal, Dec 31; waiting for the user's OK)
-The user: boxes should fill themselves, not be typed in. What each part can come from:
-- **Which cases exist:** automatic, offline. The OSMS Cash Shop data (CC BY 4.0, already used)
-  lists the crates: Mystery Fashion Crate 5222000, Founder's 5222001, Halloween 5222002,
-  Black Friday 5222003, Holiday 5222004 (all "one random Equip item") and Aurora 5222100
-  ("one random Deco item"). Their descriptions do **not** list the contents.
-- **Case price:** automatic. Cozy already prices them (e.g. Holiday crate 242,000, sold, last
-  day, 78 sales; base crate 119,394), with mesos.watch as the cross-check.
-- **Opened count:** one crate gives exactly one item, so by default **cases opened = items
-  linked to that case**, and each item's cost is one case price. A count is only needed for
-  items converted to Aurora stamps or thrown away (optional).
-- **What came from which case:** needs each crate's item list. Sources:
-  1. Nexon's own Cash Shop update news: fetched once per update, on demand, only after its
-     terms are read and allow it. Parsing news pages may break when the format changes.
-  2. MeowDB has full lists and odds, but it needs emailed permission (standing rule).
-  3. Guesswork from the data (when an item was first seen against the crate's dates):
-     unreliable, not proposed.
-  Until a list exists, the app suggests the crate by name and season and the user confirms
-  with one click (no typing).
+## Automatic boxes (built Dec 31)
+The user: boxes should fill themselves, not be typed in.
+- **Crate lists from Nexon's own news** (`crates.py`). The news pages load their text from a
+  public JSON feed on Nexon's CDN (`g.nexonstatic.com/maplestory/cms/v1/news` for the index,
+  `/news/{id}` for a post): the address the site's own script uses. robots.txt for
+  nexon.com/maplestory is "Allow: /"; no web terms against it were found (the only terms
+  found are a mobile-app EULA). Going easy: the index at most once a day, each Classic World
+  Cash Shop update post once, one request at a time 2 s apart, plain User-Agent, on demand
+  with the prices refresh. Only the crate sections' text is kept (`crates_cache.json`,
+  gitignored).
+- **Parsing:** a crate's list starts at "contains one random ... from the below list" (its name
+  is the line before) and ends at the next sale item's dates. Item names are matched against
+  equipment names (OSMS list + Cozy's items, game id < 2,000,000), longest first, so words
+  like "Pillow", "Aurora Stamp" or "Apple" don't count. Posts give **no odds**: items share a
+  crate equally until chances are typed.
+- **First real run (Dec 31):** 11 posts, 5 crates (Mystery Fashion Crate 250 items over its
+  rotations, Founder's 50, Aurora 26, Halloween 50, Holiday 50). **All 26 owned names
+  matched a crate.** Cozy prices the Holiday crate (242,000) and the regular one (~119,000);
+  Founder's, Halloween and Aurora have no market price, so their items get no cost until one
+  appears or a cost is typed.
+- **Boxes and links:** each crate becomes a box (market name = the crate's name, note "From
+  Nexon's news" with the post link). Items not linked yet are linked to the crate listing
+  them (the latest crate released on or before they were first seen, if several do).
+  "Came from box... > (not from a box)" is kept (stored as box 0); typed chances survive.
+- **Cost:** a crate gives one item, so **each linked item costs one crate price**. A typed
+  "Opened" count above the linked items (crates turned into stamps or thrown away) adds the
+  extra crates' cost, shared by worth.
+- **Calls:** crate contents (hundreds of items) are priced from Cozy's file we already have,
+  never looked up one by one on mesos.watch or MesoWatch. The expected value per box now
+  averages over the priced items.
+- **MeowDB:** not used. Its terms (Oct 29, 2026) forbid bots and scrapers without permission
+  and its robots.txt blocks ClaudeBot; permission is by email (contact@meowdb.com).
 
 ## Next Session Start Here
 - Restart the app on the new code (the database gains its new columns on start).
-- Set up the boxes: in Boxes, give each case its "Sold as" name and "Opened" count, then link
-  items with More > Came from box... Check the Box column and Profit tooltips.
+- Boxes fill themselves on the first prices refresh (Nexon's crate lists). Check the Box
+  column and Profit tooltips; fix any wrong crate with More > Came from box...; type a cost
+  for crates with no market price (Founder's, Halloween, Aurora) if you want one.
 - Open Listings once, then check app.log for "mesos.watch listing fields:" to see if listings
   carry a last-seen time (the 15-minute rule uses `listed_at` until then).
 - Watch the "· quick / · top 3" List at cases and the Sell now calls against real sales; tune

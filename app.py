@@ -42,6 +42,7 @@ import overlay
 import portfolio
 import charts
 import cozy
+import crates
 import secret_store
 import tracker
 import scanner
@@ -890,15 +891,15 @@ def box_item(item, summary):
     cell = text_item(item.get("box_name") or "")
     info = summary.get(item.get("box_id"))
     if info:
-        lines = [f"From {info['name']}: {info['opened'] or 0} opened x "
+        lines = [f"From {info['name']}: one box each at "
                  f"{portfolio.short_mesos(info['price']) or '?'} ({info['from'] or 'no price'})"
-                 + (f" = {portfolio.short_mesos(info['spent'])} over {info['items']} item(s)"
-                    if info["spent"] else "")]
+                 + (f", plus {info['extra']} extra box(es) shared by worth" if info["extra"]
+                    else "")]
         if item.get("box_cost") is not None:
             lines.append(f"This item's share (by worth): {item['box_cost']:,.0f}")
         else:
-            lines.append("No cost yet: give the box a market name or cost and an opened count "
-                         "(Boxes tab).")
+            lines.append("No cost yet: the box has no market price; type its cost in the "
+                         "Boxes tab.")
         cell.setToolTip("\n".join(lines))
     return cell
 
@@ -1012,8 +1013,11 @@ def wanted_items(state):
     for row in tracker.watch_list(con):
         wanted[row["name"]] = wanted.get(row["name"]) or row["game_id"]
     for box in tracker.box_list(con):
-        for row in tracker.box_items(con, box["id"]):
-            wanted[row["name"]] = wanted.get(row["name"]) or row["game_id"]
+        if (box.get("note") or "").startswith(tracker.CRATE_NOTE):
+            pass            # crate contents (hundreds of items): priced from Cozy's file only
+        else:
+            for row in tracker.box_items(con, box["id"]):
+                wanted[row["name"]] = wanted.get(row["name"]) or row["game_id"]
         if box.get("market_name"):                  # the box itself, for its cost basis
             gid, _ = tracker.game_id_for_name(state.get("names"), box["market_name"])
             wanted[box["market_name"]] = wanted.get(box["market_name"]) or gid
@@ -1044,7 +1048,10 @@ def start_prices_refresh(state, by_hand=False):
     cozy_key, cache = state.get("cozy_key"), state.get("cozy") or {}
     cozy_wanted = cozy_work(cache, wanted) if cozy_key else None
     ladder_ids = sell_now_ladders_due(state) if token else {}
-    if not ids and not free and not cozy_wanted and not ladder_ids:
+    crate_cache = state.get("crates") or {}
+    crates_wanted = crates_due(crate_cache)
+    known = crate_names(state) if crates_wanted else set()
+    if not ids and not free and not cozy_wanted and not ladder_ids and not crates_wanted:
         if by_hand:
             set_status_text(state, "Prices are up to date (mesos.watch at most every "
                                    f"{market.MESOS_CACHE_MINUTES} min, MesoWatch every "
@@ -1068,6 +1075,10 @@ def start_prices_refresh(state, by_hand=False):
                     report["ladders"][name] = market.listings(game_id, token)
                 except Exception as error:
                     report["ladders"][name] = {"error": str(error)}
+        if crates_wanted:
+            crate_copy = json.loads(json.dumps(crate_cache))
+            report["crates"] = (crate_copy, crates.refresh(crate_copy, known,
+                                                           stop=lambda: state.get("closing")))
         if cozy_wanted:
             copy = json.loads(json.dumps(cache))           # the UI keeps reading the old one
             report["cozy"] = (copy, cozy.refresh(cozy_key, copy, wanted,
@@ -1076,6 +1087,28 @@ def start_prices_refresh(state, by_hand=False):
 
     state["prices_thread"] = threading.Thread(target=work, daemon=True)
     state["prices_thread"].start()
+
+
+def crates_due(cache):
+    """True when Nexon's news index is a day old (or never read)."""
+    last = cache.get("index_at")
+    return not last or crates.utc_now() - datetime.fromisoformat(last) >= crates.INDEX_EVERY
+
+
+def crate_names(state):
+    """Equipment names a crate can give: the item-name list plus Cozy's items."""
+    rows = ((state.get("cozy") or {}).get("usual") or {}).get("rows") or []
+    return crates.known_equips(state.get("names"), rows)
+
+
+def sync_crates(state):
+    """Boxes from the crate lists, and items linked to their crate. Returns
+    (crates found, items newly linked)."""
+    lists = crates.crate_lists(state.get("crates") or {}, crate_names(state))
+    if not lists:
+        return 0, 0
+    ids = tracker.box_sync(state["con"], lists, state.get("names"))
+    return len(lists), tracker.auto_link_boxes(state["con"], lists, ids)
 
 
 def sell_now_ladders_due(state):
@@ -1147,6 +1180,18 @@ def finish_prices_refresh(state):
         parts.append(f"Cozy {words.get(result['usual'], 'not reached')}"
                      + (f", {result['histories']} histories" if result["histories"] else ""))
         failed += result["errors"]
+    if "crates" in report:
+        crate_cache, crate_result = report["crates"]
+        state["crates"] = crate_cache
+        try:
+            crates.save_cache(crate_cache)
+        except OSError as error:
+            log_error(f"crates: could not save the local copy: {error}")
+        found_crates, newly = sync_crates(state)
+        parts.append(f"Nexon news: {found_crates} crate list(s)"
+                     + (f", {newly} item(s) linked to their crate" if newly else ""))
+        failed += crate_result["errors"]
+        refresh_boxes(state, keep=True)
     if "mesos" in report:
         found, left = report["mesos"]
         have, missing, errors = market.save(state["con"], found, source=market.MESOS)
@@ -1411,11 +1456,11 @@ def build_boxes_tab(state):
                                "holiday case. Its price (Cozy 7-day first) becomes the cost of "
                                "each box; the typed cost is the fallback.")
     w["box_opened"] = QLineEdit()
-    w["box_opened"].setPlaceholderText("Boxes opened")
+    w["box_opened"].setPlaceholderText("1 per item")
     w["box_opened"].setMaximumWidth(120)
-    w["box_opened"].setToolTip("How many of these boxes you opened. Opened x box price is the "
-                               "cost, split over the items linked to the box (More > Came from "
-                               "box...) by their worth.")
+    w["box_opened"].setToolTip("How many of these boxes you opened, if more than the items "
+                               "linked to it (some turned into stamps or thrown away). Blank = "
+                               "one box per linked item. Extra boxes' cost is shared by worth.")
     top.addWidget(QLabel("Cost"))
     top.addWidget(w["box_cost"])
     top.addWidget(QLabel("Sold as"))
@@ -1571,13 +1616,15 @@ def box_basis_text(state, box):
     info = (state.get("box_summary") or {}).get(box["id"]) or {}
     if not info.get("price"):
         return ("Cost basis: no box price yet (give its market name or a cost).")
-    line = (f"Cost basis: {portfolio.short_mesos(info['price'])} a box ({info['from']})"
-            + (f" x {info['opened']} opened = <b>{portfolio.short_mesos(info['spent'])}</b>"
-               if info.get("spent") else ", type how many you opened")
-            + f", split over {info['items']} linked item(s)")
-    if info.get("spent") and not info["items"]:
-        line += " (link items with More > Came from box...)"
-    return line
+    if not info["items"]:
+        return (f"Cost basis: {portfolio.short_mesos(info['price'])} a box ({info['from']}); no "
+                "items linked yet (they link themselves from Nexon's crate lists, or use More > "
+                "Came from box...).")
+    line = (f"Cost basis: {portfolio.short_mesos(info['price'])} a box ({info['from']}), one box "
+            f"per item: {info['items']} item(s)")
+    if info.get("extra"):
+        line += f" + {info['extra']} extra box(es) opened, shared by worth"
+    return line + f" = <b>{portfolio.short_mesos(info['spent'])}</b>"
 
 
 def refresh_boxes(state, keep=False, select=None):
@@ -1601,7 +1648,12 @@ def refresh_boxes(state, keep=False, select=None):
     w["box_market"].setText((box or {}).get("market_name") or "")
     w["box_opened"].setText(str(box["opened"]) if box and box.get("opened") else "")
     rows = tracker.box_items(state["con"], box_id) if box else []
-    prices = state.get("prices", {})
+    prices = dict(state.get("prices", {}))
+    cache = state.get("cozy") or {}
+    for name, row in cozy.match(cache, {r["name"]: r["game_id"] for r in rows
+                                        if r["name"] not in prices}).items():
+        if row.get("usual"):            # from Cozy's file we already have: no extra calls
+            prices[name] = {"typical": row["usual"], "source": "cozy"}
     result = tracker.box_value(rows, prices, box["cost"] if box else None)
     table = w["box_table"]
     table.setSortingEnabled(False)
@@ -2033,7 +2085,7 @@ def set_selected_box(state):
                                       names, 1, False)
     if not ok:
         return
-    box_id = next((b["id"] for b in boxes if b["name"] == choice), None)
+    box_id = next((b["id"] for b in boxes if b["name"] == choice), 0)   # 0: not from a box
     db.set_box(state["con"], ids, box_id)
     refresh_items(state)
 
@@ -2966,7 +3018,7 @@ def main():
              "names": item_names.load_names(), "names_report": None, "settings": settings,
              "prices_report": None, "token": secret_store.load_token(),
              "cozy_key": secret_store.load_token(secret_store.COZY_FILE),
-             "cozy": cozy.load_cache()}
+             "cozy": cozy.load_cache(), "crates": crates.load_cache()}
     state["live"]["beeps"] = settings.get("beeps", True)
     state["live"]["volume"] = settings.get("volume", 70)
     state["overlay"] = overlay.build(settings)

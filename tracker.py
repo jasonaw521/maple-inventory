@@ -158,7 +158,8 @@ def box_value(rows, prices, cost=None):
         ev += p * typical
         priced += p
         worth.append((typical, p))
-    result = {"ev": ev if worth else None, "priced": priced, "missing": missing, "rows": table,
+    result = {"ev": ev / priced if worth else None,      # average over the priced outcomes
+              "priced": priced, "missing": missing, "rows": table,
               "note": note,
               "low": min(w for w, _ in worth) if worth else None,
               "high": max(w for w, _ in worth) if worth else None, "profit_chance": None}
@@ -193,11 +194,12 @@ def box_set(con, box_id, market_name=None, opened=None):
 
 def box_costs(boxes, items, prices):
     """Cost basis of items that came out of boxes (Jason, Dec 31: the case's market
-    price is the base cost of an NX item). For each box: boxes opened x box price,
-    split over the owned and sold items linked to it, in proportion to their worth
-    (equal shares when none is priced). Returns ({item_id: mesos}, {box_id: summary})
-    with summary {"price", "from", "opened", "spent", "items"}. Boxes with no price
-    or no opened count give no cost."""
+    price is the base cost of an NX item). A crate gives one item, so each linked
+    item costs one box price; if more boxes were opened than items are linked
+    (some turned into stamps or thrown away), the extra boxes' cost is split over
+    the linked items by their worth (equally when none is priced). Linked = owned
+    or sold items with the box's id. Returns ({item_id: mesos}, {box_id: summary})
+    with summary {"price", "from", "opened", "spent", "items", "extra"}."""
     import portfolio
     by_box = {}
     for item in items:
@@ -207,18 +209,62 @@ def box_costs(boxes, items, prices):
     for box in boxes:
         linked = by_box.get(box["id"], [])
         price, where = box_price(box, prices)
-        opened = box.get("opened") or 0
+        opened = max(box.get("opened") or 0, len(linked))
+        extra = opened - len(linked)
         spent = price * opened if price and opened else None
         summary[box["id"]] = {"price": price, "from": where, "opened": opened, "spent": spent,
-                              "items": len(linked)}
+                              "items": len(linked), "extra": extra}
         if not spent or not linked:
             continue
         worths = [portfolio.value_basis(prices.get(i["name"]))[0] or 0 for i in linked]
         total = sum(worths)
         for item, worth in zip(linked, worths):
             share = worth / total if total else 1 / len(linked)
-            costs[item["id"]] = spent * share
+            costs[item["id"]] = price + extra * price * share
     return costs, summary
+
+
+CRATE_NOTE = "From Nexon's news"      # note on boxes made from a crate list
+
+
+def box_sync(con, crates, names=None):
+    """Make a box for each crate found in Nexon's news ({name: {"items", "date",
+    "url"}}): new boxes get the crate's own name as their market name; the item
+    list gains any missing items (chances you typed are kept). Returns
+    {crate name: box id}."""
+    ids = {}
+    with con:
+        for name, crate in crates.items():
+            row = con.execute("SELECT id, market_name FROM boxes WHERE name = ?", (name,)).fetchone()
+            if row is None:
+                con.execute("INSERT INTO boxes (name, note, created_at, market_name) "
+                            "VALUES (?, ?, ?, ?)",
+                            (name, f"{CRATE_NOTE} ({crate.get('date')}): {crate.get('url')}",
+                             now_text(), name))
+                row = con.execute("SELECT id, market_name FROM boxes WHERE name = ?",
+                                  (name,)).fetchone()
+            ids[name] = row[0]
+            for item in crate["items"]:
+                game_id, _ = game_id_for_name(names, item)
+                con.execute("INSERT OR IGNORE INTO box_items (box_id, name, game_id, chance) "
+                            "VALUES (?, ?, ?, NULL)", (row[0], item, game_id))
+    return ids
+
+
+def auto_link_boxes(con, crates, ids):
+    """Link items not linked yet (box_id NULL; 0 = 'not from a box', your choice)
+    to the crate that lists them (crates.crate_for). Returns how many were linked."""
+    import crates as crate_lists
+    linked = 0
+    with con:
+        for item_id, name, first_seen in con.execute(
+                "SELECT id, name, first_seen FROM items WHERE box_id IS NULL "
+                "AND status IN ('owned', 'sold')").fetchall():
+            crate = crate_lists.crate_for(name, crates, first_seen)
+            if crate and crate in ids:
+                con.execute("UPDATE items SET box_id = ? WHERE id = ?", (ids[crate], item_id))
+                linked += 1
+    return linked
 
 
 # ---------- Value over time ----------

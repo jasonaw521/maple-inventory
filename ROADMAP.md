@@ -217,3 +217,10 @@ friends), packaging, CSV export (trivial, any time). Cozy Markets source: when t
   "New items" should equal the number of items hovered.
 - Cozy Markets key: applied Dec 30. When it arrives, the user pastes the rules and API docs
   (the site refuses automated reading), then build per SOURCE-COMPARE-PLAN.md.
+
+## Done Dec 31 (automatic boxes)
+- **Crate lists from Nexon's news** (`crates.py`): Classic World Cash Shop posts, read from
+  Nexon's public news feed (index once a day, each post once). Crates become boxes, items link
+  to their crate by themselves, each item costs one crate price (Cozy / mesos.watch price of
+  the crate). First real run: 5 crates, all 26 owned names matched. Listings window sortable.
+

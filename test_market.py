@@ -451,14 +451,15 @@ def main():
               {"id": 15, "name": "A", "status": "removed", "box_id": 1}]
     costs, summary = tracker.box_costs(boxes, linked, box_prices)
     check("4 cases x 2.5m = 10m spent", summary[1]["spent"], 10_000_000)
-    check("split by worth: 6m item carries 75%", (costs[10], costs[11]), (7_500_000, 2_500_000))
-    check("no prices: equal shares", (costs[12], costs[13]), (300_000, 300_000))
-    check("no opened count: no cost", 14 in costs, False)
+    check("one case each, the 2 extra split by worth (75/25)", (costs[10], costs[11]),
+          (6_250_000, 3_750_000))
+    check("opened = items: one box price each", (costs[12], costs[13]), (300_000, 300_000))
+    check("no opened count: one box per linked item", costs[14], 500_000)
     check("removed items take no share", 15 in costs, False)
     pure_from_box = {**linked[0], "box_cost": costs[10]}
-    check("pure item from a box: cost is its box share", portfolio.cost(pure_from_box), 7_500_000)
+    check("pure item from a box: cost is its box share", portfolio.cost(pure_from_box), 6_250_000)
     check("...profit against it", portfolio.profit(pure_from_box, box_prices),
-          (-1_500_000, "unrealised"))
+          (-250_000, "unrealised"))
     check("pure item not from a box: still 0", portfolio.cost({"category": "pure"}), 0.0)
     check("a price paid beats the box share", portfolio.cost(
         {"category": "flip", "price_paid": 5_000_000, "box_cost": 1}), 5_000_000)
