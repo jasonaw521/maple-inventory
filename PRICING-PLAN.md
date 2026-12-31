@@ -178,6 +178,26 @@ Chart (Cozy's 30-day history). The row is hard to read, and Trend and Action res
   rung (lowest / top 3 / top 5 / other).
 - Not built yet: the Events list (news by hand); "listed at / listed on" for Mark sold.
 
+## Automatic boxes (proposal, Dec 31; waiting for the user's OK)
+The user: boxes should fill themselves, not be typed in. What each part can come from:
+- **Which cases exist:** automatic, offline. The OSMS Cash Shop data (CC BY 4.0, already used)
+  lists the crates: Mystery Fashion Crate 5222000, Founder's 5222001, Halloween 5222002,
+  Black Friday 5222003, Holiday 5222004 (all "one random Equip item") and Aurora 5222100
+  ("one random Deco item"). Their descriptions do **not** list the contents.
+- **Case price:** automatic. Cozy already prices them (e.g. Holiday crate 242,000, sold, last
+  day, 78 sales; base crate 119,394), with mesos.watch as the cross-check.
+- **Opened count:** one crate gives exactly one item, so by default **cases opened = items
+  linked to that case**, and each item's cost is one case price. A count is only needed for
+  items converted to Aurora stamps or thrown away (optional).
+- **What came from which case:** needs each crate's item list. Sources:
+  1. Nexon's own Cash Shop update news: fetched once per update, on demand, only after its
+     terms are read and allow it. Parsing news pages may break when the format changes.
+  2. MeowDB has full lists and odds, but it needs emailed permission (standing rule).
+  3. Guesswork from the data (when an item was first seen against the crate's dates):
+     unreliable, not proposed.
+  Until a list exists, the app suggests the crate by name and season and the user confirms
+  with one click (no typing).
+
 ## Next Session Start Here
 - Restart the app on the new code (the database gains its new columns on start).
 - Set up the boxes: in Boxes, give each case its "Sold as" name and "Opened" count, then link
