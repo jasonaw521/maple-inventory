@@ -33,7 +33,7 @@ FEATURES = [
     ("crate_days_off", "days since its crate left the Cash Shop"),
     ("crate_rate", "crate drop rate"), ("patch_days", "days since the last patch"),
     ("news_days", "days since news named it"), ("news_7d", "news posts in the last week"),
-    ("dow", "day of the week"), ("slot", "item type"),
+    ("dow", "day of the week"), ("slot", "item type"), ("is_nx", "an NX item"),
 ]
 NAMES = [f for f, _ in FEATURES]
 WORDS = dict(FEATURES)
@@ -126,11 +126,20 @@ def crate_features(name, day, items, runs):
     return 1.0, on, days_on, days_off if not on else math.nan, rate
 
 
-def build(con, app_cache=APP_COZY_CACHE, crates_cache=CRATES_CACHE):
+def cash_names():
+    try:
+        import item_names
+        return set((item_names.load_names() or {}).get("cash") or [])
+    except Exception:
+        return set()
+
+
+def build(con, app_cache=APP_COZY_CACHE, crates_cache=CRATES_CACHE, cash=None):
     """{"rows": np.array (n, len(NAMES)), "targets": {h: np.array}, "days": [day], "items":
     [item_id], "names": {item_id: name}, "last_day": day}. Targets are log price changes
     h days later (nan when not known yet)."""
     prices, extra, info = load_prices(con, app_cache)
+    cash = cash_names() if cash is None else set(cash)
     crate_items, runs = load_crates(con, crates_cache)
     posts, named = load_news(con)
     patch_days = sorted(d for d, c in posts if c == "update")
@@ -183,7 +192,8 @@ def build(con, app_cache=APP_COZY_CACHE, crates_cache=CRATES_CACHE):
                          (to_date(d) - to_date(mentions[-1])).days if mentions else math.nan,
                          sum(1 for x, _ in posts if week_ago < x <= d),
                          to_date(d).weekday(),
-                         (game_id // 10000) if game_id else math.nan])
+                         (game_id // 10000) if game_id else math.nan,
+                         1.0 if name in cash else 0.0])
             for h in HORIZONS:
                 targets[h].append(lp[t + h] - lp[t] if t + h < len(grid)
                                   and not math.isnan(lp[t + h]) else math.nan)

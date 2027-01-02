@@ -122,11 +122,33 @@ First run with 14 days (Jan 2): 3-day and 7-day as before (momentum 0.20 / 0.23 
 has only 3 test days. After update posts, busy items rose about 6% over 3 days and fell about
 4% by day 14: buy on the news, sell within days, not weeks, is the pattern to confirm.
 
-## Open question: fill in histories by mesos traded
-The 300 histories were picked by sales count, so many are cheap consumables, while the Market
-tab's top items by mesos traded (name tag rings, scrolls, crate items) often have no history
-yet, and their moves and forecasts show blank. Fetching these would take up to ~300 more
-one-time calls at 30 a minute (about 10 minutes), and is the user's call.
+## Expanded universe (Jan 2)
+- **Followed items:** the top 500 by mesos traded a week (97% of all mesos traded) plus every
+  NX item that sells 10+ a week: 700 items. Both the collector and the Market tab use
+  `screener.universe`.
+- **Histories:** 504 more fetched by the scheduled task itself (its first run, 12:18 AM, 30 a
+  minute, no errors). 804 items now have 30 days of history. The model has an "is NX" input,
+  and the Market tab has an NX-only filter.
+
+### What the history says about NX swings (802 items, Dec 3 - Jan 2)
+Fees: 3% shop fee + 2% buy-sell gap.
+
+| NX items, hold | Beat the fees | Median after fees | Made 10%+ after fees |
+|---|---|---|---|
+| 3 days | 33% | -5% (price flat) | 14% |
+| 7 days | 41% | -4% | 26% |
+| 14 days | 50% | 0% | 34% |
+
+- The user's read is partly right. A quarter to a third of NX 7-14 day holds cleared the fees
+  by 10%+, far more than non-NX items (12-17%). The median NX item didn't move, though, so the
+  money is in picking, not holding everything.
+- Buying NX items that already rose 5%+ did not beat holding. Over these 30 days the move was
+  usually over by the time it showed.
+- Around update posts, followed items were up about 13% after 3 days, 12% after 7 and 9% after
+  14 (684 item-events). This is mostly the Dec 8 patch plus the holiday season, so it is one
+  event, not yet a rule. The next patches will tell.
+- Models scored on NX only: no edge yet at 3 or 7 days. The 14-day numbers look good
+  (momentum +13.6% after fees) but rest on 3 test days.
 
 ## Assumptions
 - Cozy's usual price is a fair picture of the market, and its 6-hour files keep coming.
@@ -154,12 +176,13 @@ one-time calls at 30 a minute (about 10 minutes), and is the user's call.
 ## Next Session Start Here
 - Check `collector.log` has hourly lines (and the 6-hourly "usual: new"), and
   `model/out/report.md` is refreshed daily.
-- Decide on the mesos-traded history fill (above). If yes, switch `collector.universe` to rank
-  by usual x sales.
-- Around Jan 7: Cozy vs mesos.watch 7-day check; re-read the news table in the report as
-  events accumulate (crate ends, patches).
-- Around Jan 28: with ~8 weeks of prices, expect the first fair GO / no-go. Ideas if still
-  no-go: rank only within items that sell 50+ a week, add a market-wide trend input, and try
-  classification (does it clear the fee bar?) instead of the raw change.
+- When the next Classic patch notes drop, check the Market tab's swing candidates and the
+  report's "update post" row: does the +3 to +7 day rise repeat?
+- Around Jan 7: Cozy vs mesos.watch 7-day check.
+- Around Jan 28 (~8 weeks of prices): the first fair GO / no-go. If still no-go, try:
+  - classification (will it clear 10% after fees?) instead of the raw change;
+  - NX-only models;
+  - a market-wide trend input;
+  - news-window features (days to / since patch notes that name the item).
 - Other open items: Mark sold "listed at / listed on" (no sales yet); mesos.watch plan at the
   end of January.

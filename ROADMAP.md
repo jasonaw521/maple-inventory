@@ -256,3 +256,7 @@ friends), packaging, CSV export (trivial, any time). Cozy Markets source: when t
 - **No 1-day swings (Jan 2, the user's call):** horizons 3 / 7 / 14 days; Market tab 3d/7d/14d
   moves and forecasts; swing candidates come from patch / event news in the last 7 days (and
   forecasts only once their horizon passes the backtest).
+- **Wider universe (Jan 2):** top 500 by mesos traded + every NX item selling 10+ a week (700
+  items); 504 more histories fetched by the scheduled task (804 total). "Is NX" model input, NX-only
+  Market filter, and an NX section in the report (how often holds cleared the fees; models
+  scored on NX only).

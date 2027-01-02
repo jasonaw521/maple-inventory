@@ -12,7 +12,8 @@ import news
 from model import features
 
 STATUS_FILE = Path(__file__).resolve().parent / "model" / "out" / "status.json"
-BUSY = 300                        # the busiest items by mesos traded a week (price x sales)
+TOP = 500                         # the busiest items by mesos traded a week (price x sales),
+NX_MIN_SALES = 10                 # plus every NX item selling at least this many a week
 SWING_FORECAST = 8.0              # a 3 / 7 / 14-day forecast this big, or
 NEWS_FRESH_DAYS = 7               # update / event news naming it this recently: a swing candidate
 SWING_NEWS = ("update", "events")  # patch notes and events (not Cash Shop or maintenance)
@@ -54,6 +55,23 @@ def crate_text(name, crate_items, state, now):
     return "; ".join(bits)
 
 
+def cash_names():
+    """NX (Cash Shop) item names from the local item-name list."""
+    import item_names
+    return set((item_names.load_names() or {}).get("cash") or [])
+
+
+def universe(rows, cash=(), top=None, nx_min_sales=NX_MIN_SALES):
+    """Cozy item ids to follow, busiest first: the top `top` by mesos traded a week
+    (usual x sales), plus every NX item that sells at least nx_min_sales a week."""
+    top = TOP if top is None else top
+    ranked = sorted((r for r in rows if r.get("item_id") and r.get("usual")),
+                    key=lambda r: (r["usual"] or 0) * (r.get("sales") or 0), reverse=True)
+    keep = ranked[:top] + [r for r in ranked[top:]
+                           if r.get("name") in cash and (r.get("sales") or 0) >= nx_min_sales]
+    return [r["item_id"] for r in keep]
+
+
 def trusted_horizons(path=STATUS_FILE):
     """Horizons whose model passed the backtest (GO): only their forecasts flag swings."""
     try:
@@ -63,19 +81,23 @@ def trusted_horizons(path=STATUS_FILE):
     return {int(h) for h, info in status.get("horizons", {}).items() if info.get("go")}
 
 
-def rows(con, owned_names=(), now=None, busy=BUSY, app_cache=features.APP_COZY_CACHE,
-         crates_cache=features.CRATES_CACHE, status_file=STATUS_FILE):
-    """[{item_id, name, usual, sales, turnover, listings, sold, ch3, ch7, ch14, f3, f7, f14,
-    why, crate, news, news_days, swing_news, owned, swing}] for the busiest items in the newest Cozy snapshot
-    by mesos traded a week (usual x sales), busiest first."""
+def rows(con, owned_names=(), now=None, top=None, app_cache=features.APP_COZY_CACHE,
+         crates_cache=features.CRATES_CACHE, status_file=STATUS_FILE, cash=None):
+    """[{item_id, name, usual, sales, turnover, listings, sold, nx, ch3, ch7, ch14, f3, f7,
+    f14, why, crate, news, news_days, swing_news, owned, swing}] for the followed items
+    (universe) in the newest Cozy snapshot, busiest first."""
     now = now or datetime.now(timezone.utc)
     made = con.execute("SELECT MAX(made_at) FROM cozy_snapshots").fetchone()[0]
     if not made:
         return []
-    snap = con.execute("SELECT item_id, game_id, name, usual, basis, listings, sales FROM "
-                       "cozy_snapshots WHERE made_at = ? AND usual IS NOT NULL ORDER BY "
-                       "usual * COALESCE(sales, 0) DESC LIMIT ?",
-                       (made, busy)).fetchall()
+    cash = cash_names() if cash is None else set(cash)
+    everything = con.execute("SELECT item_id, game_id, name, usual, basis, listings, sales "
+                             "FROM cozy_snapshots WHERE made_at = ? AND usual IS NOT NULL",
+                             (made,)).fetchall()
+    by_id = {r[0]: r for r in everything}
+    follow = universe([{"item_id": r[0], "name": r[2], "usual": r[3], "sales": r[6]}
+                       for r in everything], cash, top)
+    snap = [by_id[i] for i in follow]
     prices, _, _ = features.load_prices(con, app_cache)
     _, forecasts = latest_forecasts(con)
     crate_items, _ = features.load_crates(con, crates_cache)
@@ -102,7 +124,7 @@ def rows(con, owned_names=(), now=None, busy=BUSY, app_cache=features.APP_COZY_C
                       .days if patch else None)
         row = {"item_id": item_id, "game_id": game_id, "name": name, "usual": usual,
                "sales": sales, "turnover": (usual or 0) * (sales or 0),
-               "listings": listings, "sold": basis == "sold",
+               "listings": listings, "sold": basis == "sold", "nx": name in cash,
                "ch3": change(series, day, 3) if day else None,
                "ch7": change(series, day, 7) if day else None,
                "ch14": change(series, day, 14) if day else None,

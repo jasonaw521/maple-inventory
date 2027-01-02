@@ -1396,9 +1396,10 @@ def build_market_tab(state):
                                  "once that forecast has passed its backtest). 1-day moves "
                                  "don't count.")
     w["market_not_owned"] = QCheckBox("Not owned only")
+    w["market_nx"] = QCheckBox("NX only")
     watch = QPushButton("Watch selected")
     watch.setToolTip("Add the selected items to the Watchlist (Buy zone alerts).")
-    for widget in (w["market_search"], w["market_swing"], w["market_not_owned"]):
+    for widget in (w["market_search"], w["market_swing"], w["market_nx"], w["market_not_owned"]):
         bar.addWidget(widget)
     bar.addStretch(1)
     bar.addWidget(watch)
@@ -1419,7 +1420,8 @@ def build_market_tab(state):
     w["market"] = table
     layout.addWidget(table)
     credit = QLabel(f"<a href='{cozy.SITE}' style='color:{theme.MUTED}'>{cozy.CREDIT}</a>"
-                    " &nbsp;·&nbsp; busiest items by mesos traded this week; updated by the "
+                    " &nbsp;·&nbsp; the top 500 by mesos traded this week plus every NX item selling 10+ "
+                    "a week; updated by the "
                     "background collector every hour, even with MIMS closed.")
     credit.setObjectName("muted")
     credit.setOpenExternalLinks(True)
@@ -1427,6 +1429,7 @@ def build_market_tab(state):
     w["market_search"].textChanged.connect(lambda _: refresh_market(state))
     w["market_swing"].toggled.connect(lambda _: refresh_market(state))
     w["market_not_owned"].toggled.connect(lambda _: refresh_market(state))
+    w["market_nx"].toggled.connect(lambda _: refresh_market(state))
     watch.clicked.connect(lambda: watch_from_market(state))
     timer = QTimer(page)
     timer.timeout.connect(lambda: refresh_market_tabs_quiet(state))
@@ -1445,14 +1448,16 @@ def refresh_market(state):
         return
     owned = {i["name"] for i in db.list_items(state["con"]) if i["status"] == "owned"}
     try:
-        rows = screener.rows(state["con"], owned)
+        names = state.get("names") or {}
+        rows = screener.rows(state["con"], owned, cash=set(names.get("cash") or []) or None)
     except Exception as error:
         log_error(f"market tab: {error}")
         rows = []
     text = w["market_search"].text().strip().lower()
     rows = [r for r in rows if (not text or text in (r["name"] or "").lower())
             and (not w["market_swing"].isChecked() or r["swing"])
-            and (not w["market_not_owned"].isChecked() or not r["owned"])]
+            and (not w["market_not_owned"].isChecked() or not r["owned"])
+            and (not w["market_nx"].isChecked() or r["nx"])]
     table = w["market"]
     table.setSortingEnabled(False)
     table.setRowCount(len(rows))

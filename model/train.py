@@ -74,10 +74,12 @@ def net(real_log):
     return np.exp(real_log) * (1 - SHOP_FEE) - 1 - GAP
 
 
-def backtest(data, h):
+def backtest(data, h, only=None):
     """{model: {"ic": mean daily rank corr, "days": n, "trades": n, "trade_net": mean,
-    "hit": share of trades that made money}}."""
+    "hit": share of trades that made money}}. only: a row mask to score on (e.g. NX
+    items); training still uses every item."""
     x, y, days = data["rows"], data["targets"][h], np.array(data["days"])
+    only = np.ones(len(y), bool) if only is None else only
     known = ~np.isnan(y)
     labelled = sorted(set(days[known]))
     if len(labelled) <= MIN_TRAIN_DAYS:
@@ -89,7 +91,7 @@ def backtest(data, h):
     for n, day in enumerate(test_days):
         cutoff = (datetime.strptime(day, "%Y-%m-%d") - timedelta(days=h)).strftime("%Y-%m-%d")
         train = known & (days <= cutoff)
-        test = known & (days == day)
+        test = known & (days == day) & only
         if train.sum() < 200 or test.sum() < 5:
             continue
         if n % STEP_DAYS == 0 or not fitted:
@@ -110,6 +112,38 @@ def backtest(data, h):
                         "trade_net": float(np.mean(nets)) if nets else math.nan,
                         "hit": float(np.mean([v > 0 for v in nets])) if nets else math.nan}
     return result
+
+
+RISER = 0.05                      # "recent riser": up 5%+ over the same span before buying
+
+
+def nx_check(data):
+    """Plain history, no model: for NX and other items, how often the next 3 / 7 / 14 days
+    cleared the fees (3% shop fee + 2% gap), and what buying recent risers (up 5%+ over the
+    same span before) or fallers would have made. {(group, h): {...}}."""
+    x = data["rows"]
+    nx = x[:, COL["is_nx"]] == 1
+    past = {3: "r3", 7: "r7", 14: "r14"}
+    out = {}
+    for h in features.HORIZONS:
+        y = data["targets"][h]
+        before = x[:, COL[past[h]]]
+        for group, mask in (("NX", nx), ("other", ~nx)):
+            known = mask & ~np.isnan(y)
+            if not known.any():
+                continue
+            gains = net(y[known])
+            entry = {"windows": int(known.sum()), "beat_fees": float(np.mean(gains > 0)),
+                     "avg_net": float(np.mean(gains)), "median_net": float(np.median(gains)),
+                     "big": float(np.mean(gains > 0.10))}
+            for name, pick in (("risers", before >= math.log(1 + RISER)),
+                               ("fallers", before <= math.log(1 - RISER))):
+                chosen = known & pick
+                g = net(y[chosen]) if chosen.any() else np.array([])
+                entry[name] = (int(chosen.sum()), float(np.median(g)) if len(g) else math.nan,
+                               float(np.mean(g > 0)) if len(g) else math.nan)
+            out[(group, h)] = entry
+    return out
 
 
 def verdict(scores):
@@ -249,7 +283,8 @@ def pct(v):
     return "-" if v is None or (isinstance(v, float) and math.isnan(v)) else f"{v:+.1f}%"
 
 
-def report_text(data, results, verdicts, events, busy, written, made_at):
+def report_text(data, results, verdicts, events, busy, written, made_at, nx_rows=None,
+                nx_results=None):
     lines = [f"# MIMS model report ({made_at})", "",
              f"Data: {len(set(data['items']))} items, {len(set(data['days']))} days "
              f"({min(data['days']) if data['days'] else '-'} to {data['last_day'] or '-'}), "
@@ -264,6 +299,36 @@ def report_text(data, results, verdicts, events, busy, written, made_at):
                          f"{'-' if math.isnan(s['ic']) else f'{s['ic']:.3f}'} | {s['days']} | "
                          f"{s['trades']} | {pct(s['trade_net'] * 100 if s['trades'] else math.nan)}"
                          f" | {pct(s['hit'] * 100 if s['trades'] else math.nan).lstrip('+')} |")
+        lines.append("")
+    if nx_rows:
+        lines += ["## NX items: how often did holding clear the fees? (history, no model)", "",
+                  "Fees: 3% shop fee + 2% buy-sell gap. Risers / fallers: up / down 5%+ over "
+                  "the same span before buying. Medians, so a few wild prices can't skew them "
+                  "(the average is shown too).", "",
+                  "| Items | Hold | Windows | Beat fees | Median after fees | Average | Made 10%+ | "
+                  "Risers (n, median, won) | Fallers (n, median, won) |",
+                  "|---|---|---|---|---|---|---|---|---|"]
+        for (group, h), e in sorted(nx_rows.items(), key=lambda kv: (kv[0][0] != "NX", kv[0][1])):
+            r, f = e["risers"], e["fallers"]
+            lines.append(f"| {group} | {h} days | {e['windows']} | {e['beat_fees'] * 100:.0f}% | "
+                         f"{pct(e['median_net'] * 100)} | {pct(e['avg_net'] * 100)} | "
+                         f"{e['big'] * 100:.0f}% | "
+                         f"{r[0]}, {pct(r[1] * 100)}, {pct(r[2] * 100).lstrip('+')} | "
+                         f"{f[0]}, {pct(f[1] * 100)}, {pct(f[2] * 100).lstrip('+')} |")
+        lines.append("")
+    if nx_results:
+        lines += ["## Models scored on NX items only", "",
+                  "| Hold | Model | Rank corr | Test days | Trades | Avg trade after fees | Won |",
+                  "|---|---|---|---|---|---|---|"]
+        for h, scores in nx_results.items():
+            for name, s in scores.items():
+                if name == "hold":
+                    continue
+                lines.append(f"| {h} days | {name} | "
+                             f"{'-' if math.isnan(s['ic']) else f'{s['ic']:.3f}'} | {s['days']} | "
+                             f"{s['trades']} | "
+                             f"{pct(s['trade_net'] * 100 if s['trades'] else math.nan)} | "
+                             f"{pct(s['hit'] * 100 if s['trades'] else math.nan).lstrip('+')} |")
         lines.append("")
     lines += ["## Around news (average price move of the items involved)", "",
               "| Event | Item-events | After 3 days | 7 days | 14 days |", "|---|---|---|---|---|"]
@@ -291,17 +356,24 @@ def run(con, out_dir=OUT, now=None, app_cache=features.APP_COZY_CACHE,
         verdicts[h] = verdict(results[h])
         best[h] = verdicts[h][1]
     written = forecast(con, data, best, made_at)
+    nx_mask = data["rows"][:, COL["is_nx"]] == 1 if len(data["days"]) else None
+    nx_rows = nx_check(data)
+    nx_results = {h: backtest(data, h, nx_mask) for h in features.HORIZONS} \
+        if nx_mask is not None and nx_mask.any() else {}
     events = event_study(con, data, crates_cache)
     busy = movers(con, data)
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "report.md").write_text(
-        report_text(data, results, verdicts, events, busy, written, made_at), encoding="utf-8")
+        report_text(data, results, verdicts, events, busy, written, made_at, nx_rows,
+                    nx_results), encoding="utf-8")
     status = {"made_at": made_at, "items": len(set(data["items"])),
               "days": len(set(data["days"])), "samples": len(data["days"]),
               "horizons": {str(h): {"go": verdicts[h][0], "best": verdicts[h][1],
                                     "why": verdicts[h][2], "scores": results[h]}
-                           for h in features.HORIZONS}}
+                           for h in features.HORIZONS},
+              "nx": {f"{g} {h}": e for (g, h), e in nx_rows.items()},
+              "nx_scores": {str(h): s for h, s in nx_results.items()}}
     (out_dir / "status.json").write_text(json.dumps(status, indent=1, default=str),
                                          encoding="utf-8")
     return (f"{status['items']} items, {status['days']} days; "

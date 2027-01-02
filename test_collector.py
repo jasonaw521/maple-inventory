@@ -119,7 +119,12 @@ with tempfile.TemporaryDirectory() as folder:
     rows = [{"item_id": i, "game_id": 1000000 + i, "name": f"Item {i}", "usual": 100_000 + i,
              "basis": "sold", "window": "day", "listings": 10, "sales": 500 - i}
             for i in range(1, 11)]
-    check("universe: busiest first", collector.universe(rows, 3), [1, 2, 3])
+    check("universe: busiest by mesos traded first", collector.universe(rows, 3, cash=set()),
+          [1, 2, 3])
+    nx_rows = rows + [{"item_id": 50, "name": "NX Hat", "usual": 1_000, "sales": 12},
+                      {"item_id": 51, "name": "NX Cape", "usual": 1_000, "sales": 3}]
+    check("universe: plus NX items selling 10+ a week beyond the top",
+          collector.universe(nx_rows, 3, cash={"NX Hat", "NX Cape"}), [1, 2, 3, 50])
     calls, sleeps = [], []
     cache = {}
     collector.news.crates.get_json = lambda url, opener=None: (
@@ -198,6 +203,13 @@ with tempfile.TemporaryDirectory() as folder:
                                          "horizon ORDER BY horizon")], [(3, 60), (7, 60), (14, 60)])
     check("no 1-day input", "r1" in features.NAMES, False)
     check("report written", (folder / "out" / "report.md").exists(), True)
+    data_nx = features.build(con, folder / "none.json", folder / "none.json",
+                             cash={f"Item {i}" for i in range(1, 61, 2)})
+    check("is_nx input: the odd (rising) items", int(data_nx["rows"][:, features.COL["is_nx"]]
+                                                     .sum()), 30 * 50)
+    nx = train.nx_check(data_nx)
+    check("NX check: rising NX items beat fees more often over 14 days than others",
+          nx[("NX", 14)]["beat_fees"] > nx[("other", 14)]["beat_fees"], True)
     reason = con.execute("SELECT reasons FROM forecasts LIMIT 1").fetchone()[0]
     check("reasons in plain words", reason.startswith("pushes"), True)
     con.close()

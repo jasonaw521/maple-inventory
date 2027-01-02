@@ -7,7 +7,8 @@ Each run, in order:
    calls a day; a 304 costs nothing). Each new file goes into cozy_snapshots.
 2. Nexon's news index, at most once an hour; each new post's text is read once
    (news.py).
-3. Cozy 30-day histories for the busiest items (the top UNIVERSE by weekly sales), once
+3. Cozy 30-day histories for the followed items (screener.universe: the top 500 by mesos
+   traded a week plus every NX item selling 10+ a week), once
    per item, spaced HISTORY_PAUSE seconds apart (30 a minute, half of Cozy's 60 a
    minute limit). After that the 6-hourly snapshots extend them, so no daily re-fetching.
    Items that newly join the top list get their history once.
@@ -39,7 +40,7 @@ CACHE_FILE = HERE / "collector_cache.json"
 LOG_FILE = HERE / "collector.log"
 LOCK_FILE = HERE / "collector.lock"
 LOCK_STALE = timedelta(hours=2)
-UNIVERSE = 300                    # items whose history is fetched (by weekly sales)
+UNIVERSE = None                   # None: screener.TOP (tests set a small number)
 HISTORY_PAUSE = 2.0               # seconds between history calls: 30 a minute
 MODEL_EVERY = timedelta(hours=20)
 LOG_KEEP_BYTES = 2_000_000
@@ -97,12 +98,11 @@ def parse(text):
         return None
 
 
-def universe(rows, size=None):
-    """Cozy item ids of the busiest items: most sales this week first, ties by listings."""
+def universe(rows, size=None, cash=None):
+    """Cozy item ids to follow (screener.universe), busiest by mesos traded first."""
+    import screener
     size = UNIVERSE if size is None else size
-    busy = sorted((r for r in rows if r.get("item_id") and r.get("usual")),
-                  key=lambda r: (r.get("sales") or 0, r.get("listings") or 0), reverse=True)
-    return [r["item_id"] for r in busy[:size]]
+    return screener.universe(rows, screener.cash_names() if cash is None else cash, size)
 
 
 def histories_missing(con, ids):
