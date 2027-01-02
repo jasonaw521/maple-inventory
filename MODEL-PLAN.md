@@ -1,4 +1,4 @@
-# Model plan v2: predicting price moves for investments and swing trades
+# Model plan v3: predicting price moves for investments and swing trades
 
 Written Jan 1, 2027. This replaces "Part C" of PRICING-PLAN.md and goes further: it covers every item Cozy
 prices, not just the ones you own, so it can suggest things to buy.
@@ -150,6 +150,39 @@ Fees: 3% shop fee + 2% buy-sell gap.
 - Models scored on NX only: no edge yet at 3 or 7 days. The 14-day numbers look good
   (momentum +13.6% after fees) but rest on 3 test days.
 
+## Proposal Jan 2 (v3): more history, more patch info, wider coverage (not built yet)
+
+### What limits the model
+- **Days of prices, and the number of patches in them.** Item count matters less. 700 items
+  moving on the same Dec 8 patch are one event, not 700. Only a new patch adds an event.
+- **Price history can't go back further than 30 days with the sources we're allowed to use.**
+  - Cozy's `/items/{id}` returns the last 30 days, and that's the only history it offers.
+  - The collector now saves the whole Cozy usual-prices file (about 1,830 items) every 6 hours.
+  - So the history grows by a day every day for every item, whether it's followed or not. The
+    30-day window only limits the backfill.
+- **Old patch notes have no prices from that time to pair with.** The feed holds 58 Classic
+  posts from May 2025 on, including 4 update posts. Only posts from Dec 3 on line up with a
+  price.
+
+### Options (cost, limits, what it buys)
+| # | Option | Calls / cost | Within the rules? | Adds |
+|---|---|---|---|---|
+| A | Backfill 30-day history for all Cozy items (~1,020 more) | ~1,020 calls once, ~35 min at 30/min; run by the scheduled task | Yes: under 60/min, one time | Full coverage. Low-volume items give noisy prices, so trading signals stay on items with 10+ sales a week. The rest feed market-wide inputs. |
+| B | Read all 58 Nexon posts once (drop the 90-day limit for one run) | ~20 more posts, 2 s apart, ~1 min | Yes: each post read once | Crate and sale calendar back to May 2025: how often each crate returns and how long it stays off sale. Adds crate inputs, not price events. |
+| C | New inputs from data we already save: market-wide trend, the item's category trend, "days since this crate last sold", listings up or down before a move | 0 calls | Yes | A different angle, not more data. The main fix if the Jan 28 verdict is no-go. |
+| D | Ask Cozy by email whether longer history exists (e.g. since launch) for personal use | free; you send it | Yes, by asking | Could mean months of data at once: the single biggest gain, if they say yes. |
+| E | Ask MeowDB by email (contact@meowdb.com) for API permission | free; you send it | Only with a yes | Long price history, if they allow it. |
+| F | Log mesos.watch (Merchant API) lowest asks daily for the ~300 busiest NX items | ~300 of your 1,000 calls a day; you already pay for the plan | Yes: Merchant API with your token | A second price source and real asks next to Cozy's estimate. Doesn't extend history back. |
+| G | mesos.watch Tycoon (sales history, 5,000 calls a day) | **paid**: costs more than Merchant (the price wasn't on the Dec 30 screenshot) | Yes, if bought | Real sales history. Depth unknown; check before paying. |
+
+### Recommendation
+- Do **A, B and C** now. They're free, inside every limit, and about a session's work.
+- Send the emails for **D** (and **E** if you want it). I can draft both for you to send.
+- Hold off on **F** until the Jan 7 Cozy vs mesos.watch check.
+- Hold off on **G** until a free model is close to GO.
+- Coverage ceiling: the items Cozy prices (about 1,830). After A, every one has data.
+  Items outside Cozy have no allowed data source.
+
 ## Assumptions
 - Cozy's usual price is a fair picture of the market, and its 6-hour files keep coming.
 - Crate releases and removals drive NX cosmetic prices (to be tested, not assumed in the app).
@@ -174,6 +207,7 @@ Fees: 3% shop fee + 2% buy-sell gap.
 - **Time:** about a session each for phases 0, 1 and 3, and one or two for phase 2.
 
 ## Next Session Start Here
+- Waiting on Jason's OK for the v3 proposal (A/B/C now; D/E emails; F after Jan 7).
 - Check `collector.log` has hourly lines (and the 6-hourly "usual: new"), and
   `model/out/report.md` is refreshed daily.
 - When the next Classic patch notes drop, check the Market tab's swing candidates and the
