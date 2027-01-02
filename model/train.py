@@ -114,6 +114,27 @@ def backtest(data, h, only=None):
     return result
 
 
+def tradeable_ids(con, cash=None):
+    """Item ids worth trading: the followed list (screener.universe: top 500 by mesos
+    traded plus NX items selling 10+ a week) from the newest Cozy snapshot. Empty set if
+    there's no snapshot (then every item counts)."""
+    import screener
+    made = con.execute("SELECT MAX(made_at) FROM cozy_snapshots").fetchone()[0]
+    if not made:
+        return set()
+    rows = [{"item_id": i, "name": n, "usual": u, "sales": s} for i, n, u, s in con.execute(
+        "SELECT item_id, name, usual, sales FROM cozy_snapshots WHERE made_at = ?", (made,))]
+    return set(screener.universe(rows, features.cash_names() if cash is None else cash))
+
+
+def subset(data, keep):
+    """The data table with only the rows in the boolean mask keep."""
+    items = [i for i, k in zip(data["items"], keep) if k]
+    return {"rows": data["rows"][keep], "targets": {h: y[keep] for h, y in data["targets"].items()},
+            "days": [d for d, k in zip(data["days"], keep) if k], "items": items,
+            "names": {i: data["names"][i] for i in set(items)}, "last_day": data["last_day"]}
+
+
 RISER = 0.05                      # "recent riser": up 5%+ over the same span before buying
 
 
@@ -284,11 +305,14 @@ def pct(v):
 
 
 def report_text(data, results, verdicts, events, busy, written, made_at, nx_rows=None,
-                nx_results=None):
+                nx_results=None, all_items=None):
     lines = [f"# MIMS model report ({made_at})", "",
              f"Data: {len(set(data['items']))} items, {len(set(data['days']))} days "
              f"({min(data['days']) if data['days'] else '-'} to {data['last_day'] or '-'}), "
-             f"{len(data['days'])} item-days.", ""]
+             f"{len(data['days'])} item-days."
+             + (f" Trained and scored on these tradeable items (the followed list); all "
+                f"{all_items} priced items feed the whole-market and item-type inputs."
+                if all_items else ""), ""]
     for h in features.HORIZONS:
         go, best, why = verdicts[h]
         lines += [f"## {h}-day ahead: {'GO' if go else 'not yet'} ({why})", "",
@@ -350,6 +374,12 @@ def run(con, out_dir=OUT, now=None, app_cache=features.APP_COZY_CACHE,
     data = features.build(con, app_cache, crates_cache)
     if not len(data["days"]):
         return "no price data yet"
+    all_items = len(set(data["items"]))
+    trade = tradeable_ids(con)
+    if trade:
+        data = subset(data, np.isin(np.array(data["items"]), list(trade)))
+        if not len(data["days"]):
+            return "no price data for the followed items yet"
     results, verdicts, best = {}, {}, {}
     for h in features.HORIZONS:
         results[h] = backtest(data, h)
@@ -366,8 +396,8 @@ def run(con, out_dir=OUT, now=None, app_cache=features.APP_COZY_CACHE,
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "report.md").write_text(
         report_text(data, results, verdicts, events, busy, written, made_at, nx_rows,
-                    nx_results), encoding="utf-8")
-    status = {"made_at": made_at, "items": len(set(data["items"])),
+                    nx_results, all_items), encoding="utf-8")
+    status = {"made_at": made_at, "items": len(set(data["items"])), "all_items": all_items,
               "days": len(set(data["days"])), "samples": len(data["days"]),
               "horizons": {str(h): {"go": verdicts[h][0], "best": verdicts[h][1],
                                     "why": verdicts[h][2], "scores": results[h]}

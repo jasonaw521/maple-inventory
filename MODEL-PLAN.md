@@ -150,7 +150,7 @@ Fees: 3% shop fee + 2% buy-sell gap.
 - Models scored on NX only: no edge yet at 3 or 7 days. The 14-day numbers look good
   (momentum +13.6% after fees) but rest on 3 test days.
 
-## Proposal Jan 2 (v3): more history, more patch info, wider coverage (not built yet)
+## Proposal Jan 2 (v3): more history, more patch info, wider coverage (A, B, C built; F scoped)
 
 ### What limits the model
 - **Days of prices, and the number of patches in them.** Item count matters less. 700 items
@@ -183,6 +183,82 @@ Fees: 3% shop fee + 2% buy-sell gap.
 - Coverage ceiling: the items Cozy prices (about 1,830). After A, every one has data.
   Items outside Cozy have no allowed data source.
 
+## Built Jan 2 (v3: A, B, C)
+- **A. Every Cozy item gets its history.** The collector fetches the followed items first,
+  then every other item Cozy prices, most sales first (`collector.history_order`,
+  `BACKFILL_ALL`).
+  - Still 30 calls a minute.
+  - The ~1,020 missing items are a one-time catch-up of about 35 minutes. The scheduled task
+    does it on its next run.
+  - Items Cozy adds later get their history once.
+- **B. All Classic posts read once.** `news.READ_DAYS` is now 730, back to the feed's first
+  Classic post in May 2025.
+  - 24 older posts were unread (18 general, 5 maintenance, 1 Cash Shop), about a minute at
+    2 s apart.
+  - This fills in the crate calendar.
+- **C. New inputs** (`model/features.py`):
+  - listings change over 3 days;
+  - how many times the item's crate has been sold before;
+  - the whole market's 3- and 7-day change (median over every priced item that day);
+  - the item type's 7-day change (median over 5+ items of the same type).
+- **Trade on what trades.** The model trains, backtests and forecasts only on the followed
+  items (`train.tradeable_ids`: top 500 plus active NX). Thin items feed only the
+  whole-market and item-type inputs. The report says how many items fed those inputs.
+- **First run** (temp copy of the DB, before the backfill): 698 tradeable items, 31 days, still
+  no GO.
+  - At 3 days, momentum's rank correlation is 0.108 against 0.090 for the trees.
+  - At 7 days, it's 0.093 against 0.073; every trade loses after fees.
+  - More days and the next patch are what's missing.
+
+## Scope: F. Use more of the mesos.watch Merchant plan (not built yet)
+**Why it's cheap:** the prices call takes 50 game item ids at a time (`market.BATCH`).
+- All 700 followed items: 14 calls.
+- All ~1,830 Cozy items: 37 calls.
+- The plan allows 1,000 calls a day.
+- MIMS uses 1 call per 15 minutes while it's open: at most 96 a day, since all owned items fit
+  in one call.
+- So most of the plan sits unused today.
+
+**What each call gives** (per item): the 30-day typical price, 30-day sales, live listing
+count, cheapest ask, shop count, and when it was last seen. It gives no sales history; that
+is Tycoon only.
+
+**Proposal:**
+| Choice | Calls a day | Share of the 1,000 |
+|---|---|---|
+| Followed 700, every hour | 336 | 34% (plus up to 96 for MIMS = 43%) |
+| All ~1,830, every 2 hours | 444 | 44% (plus MIMS = 54%) |
+| Followed 700 hourly + all every 6 h | 336 + 148 = 484 | 48% (plus MIMS = 58%) |
+
+- **Recommended:** the followed 700 every hour, plus all items every 6 hours.
+- **Reserve:** the collector stops early if `X-RateLimit-Daily-Remaining` drops below 300, so
+  MIMS always has calls left.
+- **Where it goes:** a new table `mesos_snapshots(made_at, game_id, typical, sales_30d,
+  listings, cheapest, stores)`.
+  - About 17,000 rows a day.
+  - Hourly rows kept 14 days, then the last of each day.
+  - Local only, like everything else. Seller names and listings are never stored (unchanged).
+- **Game ids** come from the Cozy snapshot. Items without one are skipped.
+- **What it adds to the model and the Market tab:**
+  1. **Hourly reaction to news:** the news index is checked hourly too. After patch notes
+     drop, MIMS sees which items start moving within hours, not the next Cozy file (up to
+     6 h) or the next day. This is the swing entry point.
+  2. **Real asks next to Cozy's estimate:** the gap between the cheapest ask and the typical
+     price, and listings piling up or thinning, as model inputs.
+  3. **A cross-check for Cozy:** the Jan 7 comparison becomes a running one.
+- **Work:** about one session.
+  - A `mesos_collect` step in the collector (reusing `market.fetch_mesos`) and the new table.
+  - Three or four inputs, tests, and a "live ask / listings 24h" pair of columns on the
+    Market tab.
+- **Cost:** no extra money; it uses the plan you already pay for.
+- **To settle first:**
+  1. **NX coverage.** How many of the 700 have a mesos.watch price? Check with one 14-call
+     pass before building.
+  2. **The plan's wording:** "Tokens for your own scripts and tools: your alerts, and item
+     prices and listings as JSON." A personal, local price log fits that. If their terms
+     say otherwise, follow them.
+  3. **Whether you keep Merchant** past January. This scope is the case for keeping it.
+
 ## Assumptions
 - Cozy's usual price is a fair picture of the market, and its 6-hour files keep coming.
 - Crate releases and removals drive NX cosmetic prices (to be tested, not assumed in the app).
@@ -207,7 +283,9 @@ Fees: 3% shop fee + 2% buy-sell gap.
 - **Time:** about a session each for phases 0, 1 and 3, and one or two for phase 2.
 
 ## Next Session Start Here
-- Waiting on Jason's OK for the v3 proposal (A/B/C now; D/E emails; F after Jan 7).
+- Check `collector.log` after the next hourly run: histories about 1,020 (the backfill), news read about 24.
+- F (mesos.watch hourly log) is scoped above: first a 14-call NX coverage check, then build on your OK.
+- D / E emails (Cozy longer history, MeowDB permission) are still yours to decide.
 - Check `collector.log` has hourly lines (and the 6-hourly "usual: new"), and
   `model/out/report.md` is refreshed daily.
 - When the next Classic patch notes drop, check the Market tab's swing candidates and the

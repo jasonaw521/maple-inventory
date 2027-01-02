@@ -7,11 +7,12 @@ Each run, in order:
    calls a day; a 304 costs nothing). Each new file goes into cozy_snapshots.
 2. Nexon's news index, at most once an hour; each new post's text is read once
    (news.py).
-3. Cozy 30-day histories for the followed items (screener.universe: the top 500 by mesos
-   traded a week plus every NX item selling 10+ a week), once
-   per item, spaced HISTORY_PAUSE seconds apart (30 a minute, half of Cozy's 60 a
-   minute limit). After that the 6-hourly snapshots extend them, so no daily re-fetching.
-   Items that newly join the top list get their history once.
+3. Cozy 30-day histories, once per item, spaced HISTORY_PAUSE seconds apart (30 a
+   minute, half of Cozy's 60 a minute limit): the followed items first
+   (screener.universe: the top 500 by mesos traded a week plus every NX item selling 10+
+   a week), then every other item Cozy prices (BACKFILL_ALL; about 1,830 in all, a
+   one-time catch-up of about 35 minutes). After that the 6-hourly snapshots extend
+   them, so no daily re-fetching. Items Cozy adds later get their history once.
 4. The model (model/), retrained at most once a day.
 
 Its own small cache (collector_cache.json) keeps Cozy's file tag and times, separate
@@ -42,6 +43,7 @@ LOCK_FILE = HERE / "collector.lock"
 LOCK_STALE = timedelta(hours=2)
 UNIVERSE = None                   # None: screener.TOP (tests set a small number)
 HISTORY_PAUSE = 2.0               # seconds between history calls: 30 a minute
+BACKFILL_ALL = True               # after the followed items, every other Cozy item
 MODEL_EVERY = timedelta(hours=20)
 LOG_KEEP_BYTES = 2_000_000
 
@@ -103,6 +105,18 @@ def universe(rows, size=None, cash=None):
     import screener
     size = UNIVERSE if size is None else size
     return screener.universe(rows, screener.cash_names() if cash is None else cash, size)
+
+
+def history_order(rows, cash=None):
+    """Item ids to hold a history for: the followed items first, then (BACKFILL_ALL)
+    every other Cozy item, most sales first."""
+    ids = universe(rows, cash=cash)
+    if BACKFILL_ALL:
+        have = set(ids)
+        rest = sorted((r for r in rows if r.get("item_id") and r["item_id"] not in have),
+                      key=lambda r: r.get("sales") or 0, reverse=True)
+        ids += [r["item_id"] for r in rest]
+    return ids
 
 
 def histories_missing(con, ids):
@@ -178,7 +192,7 @@ def run(con, cache, key, opener=None, now=None, sleep=time.sleep, train=None,
     except Exception as error:
         report["errors"].append(f"news: {error}")
     if key and rows:
-        missing = histories_missing(con, universe(rows))
+        missing = histories_missing(con, history_order(rows))
         if history_limit is not None:
             missing = missing[:history_limit]
         if missing:

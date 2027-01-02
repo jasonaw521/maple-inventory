@@ -3,7 +3,8 @@ maintenance and Cash Shop updates, as they are posted.
 
 Same feed as crates.py (g.nexonstatic.com, robots.txt allows all paths). Going easy:
 - the news index (one small JSON request) is checked at most once an hour;
-- each post's text is read once, 2 s apart, and only for posts from the last 90 days;
+- each post's text is read once, 2 s apart, back to Classic World's first posts (May 2025;
+  about 60 posts in all, so the one-time catch-up is about a minute);
 - only the title, date, category, Nexon's own one-line summary, the item names a post
   mentions and crate sale windows are kept, never whole posts.
 
@@ -17,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 import crates
 
 INDEX_EVERY = timedelta(hours=1)
-READ_DAYS = 90                    # read the text of posts from the last 90 days only
+READ_DAYS = 730                   # read every Classic post once (the feed starts May 2025)
 READ_MAX = 40                     # at most this many post texts per refresh
 PAUSE = crates.PAUSE
 SITE = "https://www.nexon.com/maplestory/news/{category}/{id}"

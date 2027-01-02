@@ -34,7 +34,12 @@ FEATURES = [
     ("crate_rate", "crate drop rate"), ("patch_days", "days since the last patch"),
     ("news_days", "days since news named it"), ("news_7d", "news posts in the last week"),
     ("dow", "day of the week"), ("slot", "item type"), ("is_nx", "an NX item"),
+    ("d_listings3", "listings change over 3 days"),
+    ("crate_times", "times its crate has been sold before"),
+    ("mkt_r3", "whole market's 3-day change"), ("mkt_r7", "whole market's 7-day change"),
+    ("group_r7", "its item type's 7-day change"),
 ]
+GROUP_MIN = 5                     # items of a type needed that day for its type's change
 NAMES = [f for f, _ in FEATURES]
 WORDS = dict(FEATURES)
 COL = {n: i for i, n in enumerate(NAMES)}
@@ -126,6 +131,40 @@ def crate_features(name, day, items, runs):
     return 1.0, on, days_on, days_off if not on else math.nan, rate
 
 
+def crate_times(name, day, items, runs):
+    """How many sale runs its crate(s) had started before this day (0 if in no crate:
+    nan). Crates that keep coming back flood the market again."""
+    entries = items.get(name) or []
+    if not entries:
+        return math.nan
+    moment = day + " 00:00"
+    return float(sum(1 for crate, _ in entries for starts, _ in runs.get(crate) or []
+                     if starts < moment))
+
+
+def add_market_trends(rows, days):
+    """Fill mkt_r3 / mkt_r7 (median change over every item that day) and group_r7 (median
+    7-day change of items of the same type, when GROUP_MIN of them have one)."""
+    if not len(rows):
+        return rows
+    days = np.array(days)
+    for day in np.unique(days):
+        at = days == day
+        for src, dst in (("r3", "mkt_r3"), ("r7", "mkt_r7")):
+            v = rows[at, COL[src]]
+            v = v[~np.isnan(v)]
+            rows[at, COL[dst]] = float(np.median(v)) if len(v) else math.nan
+        slots = rows[at, COL["slot"]]
+        r7 = rows[at, COL["r7"]]
+        out = np.full(at.sum(), math.nan)
+        for slot in np.unique(slots[~np.isnan(slots)]):
+            same = (slots == slot) & ~np.isnan(r7)
+            if same.sum() >= GROUP_MIN:
+                out[slots == slot] = float(np.median(r7[same]))
+        rows[at, COL["group_r7"]] = out
+    return rows
+
+
 def cash_names():
     try:
         import item_names
@@ -180,6 +219,10 @@ def build(con, app_cache=APP_COZY_CACHE, crates_cache=CRATES_CACHE, cash=None):
             before = ex.get(grid[t - 1]) if t else None
             d_list = (math.log((listings + 1) / (before[0] + 1))
                       if listings is not None and before and before[0] is not None else math.nan)
+            before3 = ex.get(grid[t - 3]) if t >= 3 else None
+            d_list3 = (math.log((listings + 1) / (before3[0] + 1))
+                       if listings is not None and before3 and before3[0] is not None
+                       else math.nan)
             crate = crate_features(name, d, crate_items, runs)
             patches = [x for x in patch_days if x <= d]
             mentions = [x for x in named_days if x <= d]
@@ -193,13 +236,16 @@ def build(con, app_cache=APP_COZY_CACHE, crates_cache=CRATES_CACHE, cash=None):
                          sum(1 for x, _ in posts if week_ago < x <= d),
                          to_date(d).weekday(),
                          (game_id // 10000) if game_id else math.nan,
-                         1.0 if name in cash else 0.0])
+                         1.0 if name in cash else 0.0,
+                         d_list3, crate_times(name, d, crate_items, runs),
+                         math.nan, math.nan, math.nan])     # market trends: filled below
             for h in HORIZONS:
                 targets[h].append(lp[t + h] - lp[t] if t + h < len(grid)
                                   and not math.isnan(lp[t + h]) else math.nan)
             days.append(d)
             items.append(item_id)
-    return {"rows": np.array(rows, dtype=float).reshape(-1, len(NAMES)),
+    table = add_market_trends(np.array(rows, dtype=float).reshape(-1, len(NAMES)), days)
+    return {"rows": table,
             "targets": {h: np.array(v, dtype=float) for h, v in targets.items()},
             "days": days, "items": items, "names": names, "last_day": grid[-1]}
 

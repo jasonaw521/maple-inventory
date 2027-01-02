@@ -260,3 +260,7 @@ friends), packaging, CSV export (trivial, any time). Cozy Markets source: when t
   items); 504 more histories fetched by the scheduled task (804 total). "Is NX" model input, NX-only
   Market filter, and an NX section in the report (how often holds cleared the fees; models
   scored on NX only).
+- **More data (Jan 2, MODEL-PLAN v3):** history for every Cozy item (~1,830; followed items
+  first), every Classic news post read once (back to May 2025), new inputs (whole-market and
+  item-type trends, listings over 3 days, crate reruns). The model trades only the followed
+  items. mesos.watch hourly logging (F) is scoped, not built.

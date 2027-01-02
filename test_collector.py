@@ -136,20 +136,23 @@ with tempfile.TemporaryDirectory() as folder:
     report = collector.run(con, cache, "fake-key", cozy_opener(calls, rows), now, sleeps.append)
     check("new usual file stored as a snapshot", (report["usual"], report["snapshot"]),
           ("new", 10))
-    check("histories for the top 5 only", report["histories"], 5)
+    check("histories: the followed 5 first, then every other item", report["histories"], 10)
+    check("followed items fetched first",
+          [int(c.rsplit("/", 1)[1]) for c in calls if "/items/" in c][:5], [1, 2, 3, 4, 5])
     check("history calls spaced 2 s (30 a minute)",
-          [s for s in sleeps if s == collector.HISTORY_PAUSE], [2.0] * 4)
-    check("stored", con.execute("SELECT COUNT(DISTINCT item_id) FROM cozy_history").fetchone()[0], 5)
+          [s for s in sleeps if s == collector.HISTORY_PAUSE], [2.0] * 9)
+    check("stored", con.execute("SELECT COUNT(DISTINCT item_id) FROM cozy_history").fetchone()[0], 10)
     calls.clear()
     report = collector.run(con, cache, "fake-key", cozy_opener(calls, rows),
                            now + timedelta(hours=1), sleeps.append)
     check("next hour: no Cozy calls (file not due, histories done)",
           [c for c in calls], [])
-    collector.UNIVERSE = 8
+    with con:
+        con.execute("DELETE FROM cozy_history WHERE item_id IN (6, 7, 8)")
     calls.clear()
     report = collector.run(con, cache, "fake-key", cozy_opener(calls, rows, fail_after=1),
                            now + timedelta(hours=2), sleeps.append)
-    check("new busy items fetched once; stops at a 429", (report["histories"],
+    check("missing items fetched once; stops at a 429", (report["histories"],
           sum("/items/" in c for c in calls), any("429" in e for e in report["errors"])),
           (1, 2, True))
     collector.UNIVERSE = orig_universe
@@ -202,6 +205,20 @@ with tempfile.TemporaryDirectory() as folder:
           [tuple(r) for r in con.execute("SELECT horizon, COUNT(*) FROM forecasts GROUP BY "
                                          "horizon ORDER BY horizon")], [(3, 60), (7, 60), (14, 60)])
     check("no 1-day input", "r1" in features.NAMES, False)
+    import numpy as np
+    day_rows = np.array(data["days"]) == "2026-12-01"
+    check("whole-market 7-day change: one value per day",
+          len(set(np.round(data["rows"][day_rows, features.COL["mkt_r7"]], 9))), 1)
+    check("item-type change filled (60 items share a type)",
+          bool(np.isnan(data["rows"][day_rows, features.COL["group_r7"]]).any()), False)
+    check("crate reruns counted", features.crate_times(
+        "Hat", "2026-12-20", {"Hat": [("MFC", 1.0)]},
+        {"MFC": [("2026-06-01 08:00", "x"), ("2026-11-01 08:00", "x"), ("2027-01-01 08:00", "x")]}),
+        2.0)
+    check("tradeable: the followed items from the newest snapshot",
+          len(train.tradeable_ids(con, cash=set())), 60)
+    half = train.subset(data, np.isin(np.array(data["items"]), list(range(1, 31))))
+    check("subset keeps only those items", (len(set(half["items"])), len(half["names"])), (30, 30))
     check("report written", (folder / "out" / "report.md").exists(), True)
     data_nx = features.build(con, folder / "none.json", folder / "none.json",
                              cash={f"Item {i}" for i in range(1, 61, 2)})
