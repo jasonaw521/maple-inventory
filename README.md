@@ -29,9 +29,9 @@ There is no public website and the app is not distributed.
 - Prices and trends from [MesoWatch](https://meso.watch), through its free public API,
   used under its terms. Each price links to its MesoWatch item page.
 - Item names: data from [OSMS Data Explorer](https://osmsdataexplorer.com), CC BY 4.0.
-- Crate contents: read from Nexon's [MapleStory Classic World news](https://www.nexon.com/maplestory/news)
-  (Cash Shop update posts), at most once a day for the index and once per post; only crate
-  and item names are kept, locally.
+- Crate contents and news: read from Nexon's [MapleStory Classic World news](https://www.nexon.com/maplestory/news)
+  (the index at most once an hour, each post once); only titles, Nexon's summaries, crate and
+  item names, rates and sale dates are kept, locally.
 - MapleStory, its item names and its item pictures are © Nexon.
 
 This is an unofficial fan-made tool. It is not affiliated with, endorsed by or sponsored

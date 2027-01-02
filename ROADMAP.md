@@ -237,3 +237,19 @@ friends), packaging, CSV export (trivial, any time). Cozy Markets source: when t
   ask logged yesterday (today's change on hover). Inventory totals and Value over time now count
   each item at its List at price (non-outlier lowest ask playbook; worth when there's none),
   with what you keep after the 3% fee and the worth total alongside (`value_history.worth`).
+
+## Done Jan 1 (model groundwork)
+- **Housekeeping:** the old pre-rewrite git bundle (it held the Gmail) deleted from the scratchpad.
+- **News as it drops** (`news.py`): every Classic World post from Nexon's news feed, index checked
+  hourly; each post read once for the item names it mentions; crate sale windows (start / end)
+  from Cash Shop posts. News tab in the app.
+- **Background collector** (`collector.py`, Windows scheduled task "MIMS collector", hourly,
+  no admin): Cozy 6-hourly files into `cozy_snapshots` even with MIMS closed, news, a one-time
+  30-day Cozy history for the 300 busiest items (30 calls a minute, half of Cozy's limit),
+  and the model once a day.
+- **Model bench** (`model/`): a feature table (trends, supply, crate life cycle, news), ridge and
+  gradient-boosted trees, a walk-forward backtest against hold / momentum / reversion after
+  fees, a news check (moves around crate starts / ends and patches), forecasts table and
+  `model/out/report.md` (local only). Forecasts stay "experimental" until a horizon says GO.
+- **Market tab:** the 300 busiest items, owned or not: 1/3/7-day moves, 3/7-day forecasts with
+  reasons, crate state, news, swing-candidate filter, Watch selected.

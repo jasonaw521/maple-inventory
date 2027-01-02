@@ -29,3 +29,8 @@ cozy_key.bin
 # Local copy of the Cozy Markets data (its rules: don't share or resell the data set)
 cozy_cache.json
 crates_cache.json
+collector_cache.json
+collector.log
+
+# Model output (built from Cozy's data: local only)
+model/out/

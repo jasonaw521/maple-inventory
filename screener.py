@@ -1,0 +1,121 @@
+"""The Market tab's data: the busiest items on the market (owned or not), their recent
+moves, the model's forecasts, their crate's state and the news that named them. Read
+from the local database only (filled by MIMS and collector.py); no network.
+Functions only.
+"""
+import json
+import math
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import news
+from model import features
+
+STATUS_FILE = Path(__file__).resolve().parent / "model" / "out" / "status.json"
+BUSY = 300                        # the busiest items by mesos traded a week (price x sales)
+SWING_MOVE = 10.0                 # a 1-day move this big, or
+SWING_FORECAST = 8.0              # a 3-day forecast this big, makes a swing candidate
+NEWS_FRESH_DAYS = 3
+
+
+def change(series, day, k):
+    """% change from k days before day, or None."""
+    then = (datetime.strptime(day, "%Y-%m-%d") - timedelta(days=k)).strftime("%Y-%m-%d")
+    if day in series and then in series and series[then]:
+        return (series[day] / series[then] - 1) * 100
+    return None
+
+
+def latest_forecasts(con):
+    made = con.execute("SELECT MAX(made_at) FROM forecasts").fetchone()[0]
+    out = {}
+    if made:
+        for item_id, horizon, expected, reasons in con.execute(
+                "SELECT item_id, horizon, expected, reasons FROM forecasts WHERE made_at = ?",
+                (made,)):
+            out.setdefault(item_id, {})[horizon] = (expected, reasons)
+    return made, out
+
+
+def crate_text(name, crate_items, state, now):
+    """'Holiday MFC: on sale' / 'Holiday MFC: ended 3d ago' / ''."""
+    bits = []
+    for crate, rate in crate_items.get(name) or []:
+        info = state.get(crate) or {}
+        short = crate.replace("Mystery Fashion Crate", "MFC")
+        if info.get("on_sale"):
+            bits.append(f"{short}: on sale ({rate:g}%)")
+        elif info.get("last_end"):
+            ended = datetime.strptime(info["last_end"][:10], "%Y-%m-%d")
+            bits.append(f"{short}: ended {(now.replace(tzinfo=None) - ended).days}d ago")
+        else:
+            bits.append(f"{short} ({rate:g}%)")
+    return "; ".join(bits)
+
+
+def rows(con, owned_names=(), now=None, busy=BUSY, app_cache=features.APP_COZY_CACHE,
+         crates_cache=features.CRATES_CACHE):
+    """[{item_id, name, usual, sales, turnover, listings, sold, ch1, ch3, ch7, f3, f7, why,
+    crate, news, news_days, owned, swing}] for the busiest items in the newest Cozy snapshot
+    by mesos traded a week (usual x sales), busiest first."""
+    now = now or datetime.now(timezone.utc)
+    made = con.execute("SELECT MAX(made_at) FROM cozy_snapshots").fetchone()[0]
+    if not made:
+        return []
+    snap = con.execute("SELECT item_id, game_id, name, usual, basis, listings, sales FROM "
+                       "cozy_snapshots WHERE made_at = ? AND usual IS NOT NULL ORDER BY "
+                       "usual * COALESCE(sales, 0) DESC LIMIT ?",
+                       (made, busy)).fetchall()
+    prices, _, _ = features.load_prices(con, app_cache)
+    _, forecasts = latest_forecasts(con)
+    crate_items, _ = features.load_crates(con, crates_cache)
+    state = news.crate_state(con, now)
+    named = {}
+    for name, at, title in con.execute("SELECT ni.name, n.at, n.title FROM news_items ni JOIN "
+                                       "news n ON n.id = ni.news_id ORDER BY n.at"):
+        named[name] = (at, title)
+    owned = set(owned_names)
+    out = []
+    for item_id, game_id, name, usual, basis, listings, sales in snap:
+        series = prices.get(item_id) or {}
+        day = max(series) if series else None
+        f = forecasts.get(item_id) or {}
+        mention = named.get(name)
+        news_days = ((now.replace(tzinfo=None) - datetime.strptime(mention[0][:10], "%Y-%m-%d"))
+                     .days if mention else None)
+        row = {"item_id": item_id, "game_id": game_id, "name": name, "usual": usual,
+               "sales": sales, "turnover": (usual or 0) * (sales or 0),
+               "listings": listings, "sold": basis == "sold",
+               "ch1": change(series, day, 1) if day else None,
+               "ch3": change(series, day, 3) if day else None,
+               "ch7": change(series, day, 7) if day else None,
+               "f3": (f.get(3) or (None,))[0], "f7": (f.get(7) or (None,))[0],
+               "why": (f.get(7) or f.get(3) or (None, ""))[1],
+               "crate": crate_text(name, crate_items, state, now),
+               "news": f"{mention[1]} ({mention[0][:10]})" if mention else "",
+               "news_days": news_days, "owned": name in owned}
+        row["swing"] = bool(
+            (row["ch1"] is not None and abs(row["ch1"]) >= SWING_MOVE)
+            or (row["f3"] is not None and abs(row["f3"]) >= SWING_FORECAST)
+            or (news_days is not None and news_days <= NEWS_FRESH_DAYS))
+        out.append(row)
+    return out
+
+
+def model_status(path=STATUS_FILE):
+    """One line on the model: when it ran and whether it's trusted yet."""
+    try:
+        status = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "Model: not run yet (the background collector trains it once a day)."
+    parts = []
+    for h, info in sorted(status.get("horizons", {}).items(), key=lambda kv: int(kv[0])):
+        parts.append(f"{h}-day {'GO' if info.get('go') else 'not yet'} ({info.get('why')})")
+    return (f"Model run {status.get('made_at')} on {status.get('items')} items x "
+            f"{status.get('days')} days: " + "; ".join(parts)
+            + ". Forecasts are experimental until GO.")
+
+
+def pct(value):
+    return "" if value is None or (isinstance(value, float) and math.isnan(value)) \
+        else f"{value:+.0f}%"

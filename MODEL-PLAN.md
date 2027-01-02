@@ -1,4 +1,4 @@
-# Model plan v1: predicting price moves for investments and swing trades
+# Model plan v2: predicting price moves for investments and swing trades
 
 Written Jan 1, 2027. This replaces "Part C" of PRICING-PLAN.md and goes further: it covers every item Cozy
 prices, not just the ones you own, so it can suggest things to buy.
@@ -78,12 +78,41 @@ From mesos.watch (owned and watchlist items only):
 | 3. In the app | After a "go" | Forecast column, model Action, Opportunities tab. Retrain weekly, offline. |
 | 4. Time to sell | Once ~30 sales are marked | Model for when listings at each rung sell. It replaces the fixed playbook only if better. |
 
-## Open question: more history from Cozy
-Cozy's history call gives 30 days of daily prices per item. MIMS fetches it only for owned
-items. A one-time fetch for, say, the 200-300 items that sell most would give Phase 1 about 30
-days × 300 items right away, instead of waiting weeks. That is 300 calls at under 60 a minute
-(about 5-10 minutes), then one refresh a day. Cozy's rules ask clients to "go easy". This
-needs your OK, and ideally a quick check with Cozy that a one-time pull of this size is fine.
+## Built Jan 1-2 (v2)
+- **News as it drops** (`news.py`): the index is checked hourly. Every Classic post (patch
+  notes, events, maintenance, Cash Shop) is stored. Each post is read once for the item names
+  it mentions (only multi-word names outside Cash Shop posts, because one-word names such as
+  "Orange" match ordinary words). Crate sale start and end dates are kept. The app has a News
+  tab.
+- **Collector** (`collector.py`): Windows scheduled task "MIMS collector" runs hourly and at
+  log-on, without admin rights, with MIMS open or closed. It handles Cozy files, news,
+  histories and the model (daily). Remove it with `Unregister-ScheduledTask 'MIMS collector'`.
+- **History pull done:** 300 items x 30 days (9,000 daily prices), at 20 then 30 calls a
+  minute, no errors. Items that later join the busiest list get their history once.
+- **Model bench** (`model/`) and its first real run (320 items, 31 days, Dec 3 - Jan 2):
+
+| Horizon | Best model (rank corr) | Momentum | Reversion | Best trade after fees |
+|---|---|---|---|---|
+| 3 days | trees 0.19 | 0.20 | -0.20 | momentum -5.1%, trees -4.7% |
+| 7 days | trees 0.11 | 0.23 | -0.23 | momentum -4.3% |
+
+  So far, momentum (what rose keeps rising) is the signal to beat. Nothing makes money after
+  fees yet: December was a falling, post-holiday market with only 30 days of data.
+- **News check (first look, small samples):**
+  - Items whose crate just left the Cash Shop rose about 6% over the next 1-3 days (30
+    item-events).
+  - After patch / update posts, busy items rose about 5.5% over 1-3 days and gave it back
+    by day 7.
+  - These are the short-swing patterns to confirm as more events arrive.
+- **Market tab:** the 300 items with the most mesos traded a week (price x sales; sorting by
+  sales count gave potions). Shows 1/3/7-day moves, forecasts with reasons, crate state,
+  news, owned, a swing-candidate filter, and Watch selected.
+
+## Open question: fill in histories by mesos traded
+The 300 histories were picked by sales count, so many are cheap consumables, while the Market
+tab's top items by mesos traded (name tag rings, scrolls, crate items) often have no history
+yet, and their moves and forecasts show blank. Fetching these would take up to ~300 more
+one-time calls at 30 a minute (about 10 minutes), and is the user's call.
 
 ## Assumptions
 - Cozy's usual price is a fair picture of the market, and its 6-hour files keep coming.
@@ -109,10 +138,14 @@ needs your OK, and ideally a quick check with Cozy that a one-time pull of this 
 - **Time:** about a session each for phases 0, 1 and 3, and one or two for phase 2.
 
 ## Next Session Start Here
-- Get the user's OK on Phase 0 (collector + crate timeline + Events list) and an answer on
-  the Cozy history pull.
-- Before building the collector, check it fetches only the usual-prices file, at most once
-  per 6-hour file, with the same key storage (cozy_key.bin), and writes to `cozy_snapshots`
-  through the existing `cozy.save_snapshot`.
-- Other open items: Mark sold "listed at / listed on"; Cozy vs mesos.watch check ~Jan 7;
-  mesos.watch plan decision at the end of January.
+- Check `collector.log` has hourly lines (and the 6-hourly "usual: new"), and
+  `model/out/report.md` is refreshed daily.
+- Decide on the mesos-traded history fill (above). If yes, switch `collector.universe` to rank
+  by usual x sales.
+- Around Jan 7: Cozy vs mesos.watch 7-day check; re-read the news table in the report as
+  events accumulate (crate ends, patches).
+- Around Jan 28: with ~8 weeks of prices, expect the first fair GO / no-go. Ideas if still
+  no-go: rank only within items that sell 50+ a week, add a market-wide trend input, and try
+  classification (does it clear the fee bar?) instead of the raw change.
+- Other open items: Mark sold "listed at / listed on" (no sales yet); mesos.watch plan at the
+  end of January.

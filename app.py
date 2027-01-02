@@ -41,6 +41,8 @@ import marker
 import overlay
 import portfolio
 import charts
+import news
+import screener
 import cozy
 import crates
 import secret_store
@@ -1370,6 +1372,185 @@ def refresh_market_tabs(state):
     refresh_watch(state)
     refresh_boxes(state)
     refresh_value(state)
+    refresh_market(state)
+    refresh_news(state)
+
+
+# ---------- Market tab: the busiest items, owned or not ----------
+MARKET_COLUMNS = ["Item", "Usual", "Sales", "Mesos / week", "Listings", "1d", "3d", "7d", "Forecast 3d",
+                  "Forecast 7d", "Crate", "News", "Owned", "Why"]
+MARKET_REFRESH_MS = 10 * 60 * 1000      # the collector writes in the background
+
+
+def build_market_tab(state):
+    w = state["widgets"]
+    page = QWidget()
+    layout = QVBoxLayout(page)
+    bar = QHBoxLayout()
+    w["market_search"] = QLineEdit()
+    w["market_search"].setPlaceholderText("Search items")
+    w["market_swing"] = QCheckBox("Swing candidates only")
+    w["market_swing"].setToolTip(f"Moved {screener.SWING_MOVE:.0f}%+ in a day, forecast to move "
+                                 f"{screener.SWING_FORECAST:.0f}%+ in 3 days, or named in news "
+                                 f"in the last {screener.NEWS_FRESH_DAYS} days.")
+    w["market_not_owned"] = QCheckBox("Not owned only")
+    watch = QPushButton("Watch selected")
+    watch.setToolTip("Add the selected items to the Watchlist (Buy zone alerts).")
+    for widget in (w["market_search"], w["market_swing"], w["market_not_owned"]):
+        bar.addWidget(widget)
+    bar.addStretch(1)
+    bar.addWidget(watch)
+    layout.addLayout(bar)
+    w["market_model"] = QLabel()
+    w["market_model"].setObjectName("muted")
+    w["market_model"].setWordWrap(True)
+    layout.addWidget(w["market_model"])
+    table = QTableWidget(0, len(MARKET_COLUMNS))
+    table.setHorizontalHeaderLabels(MARKET_COLUMNS)
+    align_headers(table, MARKET_COLUMNS)
+    table.verticalHeader().setVisible(False)
+    table.setSelectionBehavior(QAbstractItemView.SelectRows)
+    table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    table.setAlternatingRowColors(True)
+    table.setShowGrid(False)
+    table.horizontalHeader().setStretchLastSection(True)
+    w["market"] = table
+    layout.addWidget(table)
+    credit = QLabel(f"<a href='{cozy.SITE}' style='color:{theme.MUTED}'>{cozy.CREDIT}</a>"
+                    " &nbsp;·&nbsp; busiest items by mesos traded this week; updated by the "
+                    "background collector every hour, even with MIMS closed.")
+    credit.setObjectName("muted")
+    credit.setOpenExternalLinks(True)
+    layout.addWidget(credit)
+    w["market_search"].textChanged.connect(lambda _: refresh_market(state))
+    w["market_swing"].toggled.connect(lambda _: refresh_market(state))
+    w["market_not_owned"].toggled.connect(lambda _: refresh_market(state))
+    watch.clicked.connect(lambda: watch_from_market(state))
+    timer = QTimer(page)
+    timer.timeout.connect(lambda: refresh_market_tabs_quiet(state))
+    timer.start(MARKET_REFRESH_MS)
+    return page
+
+
+def refresh_market_tabs_quiet(state):
+    refresh_market(state)
+    refresh_news(state)
+
+
+def refresh_market(state):
+    w = state["widgets"]
+    if "market" not in w:
+        return
+    owned = {i["name"] for i in db.list_items(state["con"]) if i["status"] == "owned"}
+    try:
+        rows = screener.rows(state["con"], owned)
+    except Exception as error:
+        log_error(f"market tab: {error}")
+        rows = []
+    text = w["market_search"].text().strip().lower()
+    rows = [r for r in rows if (not text or text in (r["name"] or "").lower())
+            and (not w["market_swing"].isChecked() or r["swing"])
+            and (not w["market_not_owned"].isChecked() or not r["owned"])]
+    table = w["market"]
+    table.setSortingEnabled(False)
+    table.setRowCount(len(rows))
+    for r, row in enumerate(rows):
+        name = text_item(row["name"])
+        if row["swing"]:
+            name.setForeground(QBrush(QColor(theme.GOLD)))
+            name.setToolTip("Swing candidate")
+        cells = [name, number_item(row["usual"], "Cozy usual price (" +
+                                   ("from sales" if row["sold"] else "from listings") + ")"),
+                 number_item(row["sales"]),
+                 number_item(row["turnover"], "Usual price x sales this week: how much "
+                             "money moves through this item"),
+                 number_item(row["listings"]),
+                 percent_item(row["ch1"]), percent_item(row["ch3"]), percent_item(row["ch7"]),
+                 percent_item(row["f3"], row["why"]), percent_item(row["f7"], row["why"]),
+                 text_item(row["crate"]), text_item(row["news"]),
+                 text_item("yes" if row["owned"] else ""), text_item(row["why"])]
+        for c, cell in enumerate(cells):
+            table.setItem(r, c, cell)
+    table.setSortingEnabled(True)
+    if not state.get("market_sorted"):             # busiest first; later the user's sort stays
+        table.sortItems(MARKET_COLUMNS.index("Mesos / week"), Qt.DescendingOrder)
+        state["market_sorted"] = True
+    table.resizeColumnsToContents()
+    for c in range(table.columnCount()):
+        table.setColumnWidth(c, min(table.columnWidth(c) + 12, 320))
+    w["market_model"].setText(screener.model_status())
+
+
+def watch_from_market(state):
+    table = state["widgets"]["market"]
+    names = [table.item(r, 0).text() for r in sorted({i.row() for i in table.selectedIndexes()})
+             if table.item(r, 0)]
+    for name in names:
+        game_id, name = tracker.game_id_for_name(state.get("names"), name)
+        tracker.watch_add(state["con"], name, game_id, None)
+    if names:
+        set_status_text(state, f"Watching {len(names)} item(s): see the Watchlist tab.")
+        refresh_watch(state)
+        start_prices_refresh(state)
+
+
+# ---------- News tab: Nexon's Classic World posts ----------
+NEWS_COLUMNS = ["Date (UTC)", "Kind", "Title", "Items named"]
+
+
+def build_news_tab(state):
+    w = state["widgets"]
+    page = QWidget()
+    layout = QVBoxLayout(page)
+    table = QTableWidget(0, len(NEWS_COLUMNS))
+    table.setHorizontalHeaderLabels(NEWS_COLUMNS)
+    align_headers(table, NEWS_COLUMNS)
+    table.verticalHeader().setVisible(False)
+    table.setSelectionBehavior(QAbstractItemView.SelectRows)
+    table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    table.setAlternatingRowColors(True)
+    table.setShowGrid(False)
+    table.horizontalHeader().setStretchLastSection(True)
+    w["news"] = table
+    layout.addWidget(table)
+    note = QLabel("From Nexon's MapleStory Classic World news (checked hourly by the "
+                  "background collector). Double-click a post to open it. Patch notes and "
+                  "events feed the model; crate sale dates drive the crate columns.")
+    note.setObjectName("muted")
+    note.setWordWrap(True)
+    layout.addWidget(note)
+    table.cellDoubleClicked.connect(lambda r, c: open_news(state, r))
+    return page
+
+
+def refresh_news(state):
+    w = state["widgets"]
+    if "news" not in w:
+        return
+    rows = news.recent(state["con"], days=120)
+    table = w["news"]
+    table.setRowCount(len(rows))
+    for r, row in enumerate(rows):
+        title = text_item(row["title"])
+        title.setToolTip(row.get("summary") or "")
+        title.setData(Qt.UserRole, row.get("url"))
+        kind = text_item(row.get("category") or "")
+        if row.get("category") in ("update", "events"):
+            kind.setForeground(QBrush(QColor(theme.GOLD)))
+        items = ", ".join(row["items"][:8]) + (f" +{len(row['items']) - 8}"
+                                               if len(row["items"]) > 8 else "")
+        for c, cell in enumerate([text_item(row["at"]), kind, title, text_item(items)]):
+            table.setItem(r, c, cell)
+    table.resizeColumnsToContents()
+    for c in range(table.columnCount()):
+        table.setColumnWidth(c, min(table.columnWidth(c) + 12, 520))
+
+
+def open_news(state, row):
+    cell = state["widgets"]["news"].item(row, 2)
+    url = cell.data(Qt.UserRole) if cell else None
+    if url:
+        QDesktopServices.openUrl(QUrl(url))
 
 
 def announce_deals(state):
@@ -3139,6 +3320,8 @@ def build_window(state):
     tabs.insertTab(1, build_watch_tab(state), "Watchlist")
     tabs.insertTab(2, build_boxes_tab(state), "Boxes")
     tabs.insertTab(3, build_value_tab(state), "Value")
+    tabs.insertTab(4, build_market_tab(state), "Market")
+    tabs.insertTab(5, build_news_tab(state), "News")
     w["show_removed"].toggled.connect(lambda _: refresh_items(state))
     w["items"].itemChanged.connect(lambda item: on_item_edited(state, item))
     sold.clicked.connect(lambda: mark_selected(state, "sold"))

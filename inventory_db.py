@@ -9,6 +9,8 @@ Tables
   price_lookups  item name -> meso.watch slug, and when it was last looked up
   prices   at most one price snapshot per item, source and day (see market.py)
   watchlist, boxes, box_items, value_history   see tracker.py
+  news, news_items, crate_runs                 see news.py (Nexon's news feed)
+  cozy_history, forecasts                      see collector.py and model/
 
 Removal rule (from the handoff): an item is only marked removed by a scan that
 covered the whole tab, and only if every occupied slot in that scan was
@@ -161,6 +163,46 @@ CREATE TABLE IF NOT EXISTS value_checks (
     mesos_typical REAL,
     cheapest REAL,
     PRIMARY KEY (name, day)
+);
+
+CREATE TABLE IF NOT EXISTS news (
+    id INTEGER PRIMARY KEY,         -- Nexon's post id
+    at TEXT NOT NULL,               -- liveDate, UTC
+    category TEXT,                  -- update / maintenance / sale / events / general
+    title TEXT,
+    summary TEXT,
+    url TEXT,
+    seen_at TEXT,                   -- when MIMS first saw it
+    read_at TEXT                    -- when its text was read for item names (once)
+);
+CREATE TABLE IF NOT EXISTS news_items (
+    news_id INTEGER NOT NULL,
+    name TEXT NOT NULL,             -- an item name the post mentions
+    PRIMARY KEY (news_id, name)
+);
+CREATE TABLE IF NOT EXISTS crate_runs (
+    crate TEXT NOT NULL,
+    post_id INTEGER NOT NULL,
+    starts TEXT,                    -- UTC, 'YYYY-MM-DD HH:MM'
+    ends TEXT,
+    PRIMARY KEY (crate, post_id)
+);
+CREATE TABLE IF NOT EXISTS cozy_history (
+    item_id INTEGER NOT NULL,       -- Cozy's item id
+    day TEXT NOT NULL,
+    usual REAL,
+    fetched_at TEXT,
+    PRIMARY KEY (item_id, day)
+);
+CREATE TABLE IF NOT EXISTS forecasts (
+    made_at TEXT NOT NULL,
+    item_id INTEGER NOT NULL,
+    name TEXT,
+    horizon INTEGER,                -- days ahead
+    expected REAL,                  -- expected % change
+    model TEXT,
+    reasons TEXT,
+    PRIMARY KEY (made_at, item_id, horizon)
 );
 
 CREATE TABLE IF NOT EXISTS value_history (
