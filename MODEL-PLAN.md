@@ -108,6 +108,20 @@ From mesos.watch (owned and watchlist items only):
   sales count gave potions). Shows 1/3/7-day moves, forecasts with reasons, crate state,
   news, owned, a swing-candidate filter, and Watch selected.
 
+## Decision Jan 2: no 1-day swings
+The user's view: swing trades work over **3 days, 7 days and 2 weeks**, mostly around update
+news as it happens, not 1-day moves. So:
+- the model forecasts 3, 7 and 14 days ahead, and the 1-day change is no longer an input;
+- the Market tab shows 3d / 7d / 14d moves and forecasts (no 1d);
+- the news check measures moves 3, 7 and 14 days after each event;
+- **swing candidate** = named in patch notes or event news in the last 7 days, or a 3/7/14-day
+  forecast of 8%+, but only for a horizon that has passed its backtest (GO). Until then it is
+  news-driven only (with no patch since Dec 8, nothing is flagged on Jan 2).
+
+First run with 14 days (Jan 2): 3-day and 7-day as before (momentum 0.20 / 0.23 leads); 14-day
+has only 3 test days. After update posts, busy items rose about 6% over 3 days and fell about
+4% by day 14: buy on the news, sell within days, not weeks, is the pattern to confirm.
+
 ## Open question: fill in histories by mesos traded
 The 300 histories were picked by sales count, so many are cheap consumables, while the Market
 tab's top items by mesos traded (name tag rings, scrolls, crate items) often have no history

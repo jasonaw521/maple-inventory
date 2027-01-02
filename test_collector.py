@@ -192,11 +192,41 @@ with tempfile.TemporaryDirectory() as folder:
     saved = json.loads((folder / "out" / "status.json").read_text(encoding="utf-8"))
     ridge_ic = saved["horizons"]["7"]["scores"]["ridge"]["ic"]
     check("ridge finds the planted trend (rank corr > 0.3)", ridge_ic > 0.3, True)
-    check("forecasts written for every item and both horizons",
-          con.execute("SELECT COUNT(*) FROM forecasts").fetchone()[0], 120)
+    check("forecasts for every item at 3, 7 and 14 days",
+          con.execute("SELECT DISTINCT horizon FROM forecasts ORDER BY horizon").fetchall() and
+          [tuple(r) for r in con.execute("SELECT horizon, COUNT(*) FROM forecasts GROUP BY "
+                                         "horizon ORDER BY horizon")], [(3, 60), (7, 60), (14, 60)])
+    check("no 1-day input", "r1" in features.NAMES, False)
     check("report written", (folder / "out" / "report.md").exists(), True)
     reason = con.execute("SELECT reasons FROM forecasts LIMIT 1").fetchone()[0]
     check("reasons in plain words", reason.startswith("pushes"), True)
+    con.close()
+
+print("Market screen:")
+with tempfile.TemporaryDirectory() as folder:
+    folder = Path(folder)
+    con = db.connect(folder / "t.db")
+    import screener
+    with con:
+        con.executemany("INSERT INTO cozy_snapshots (made_at, item_id, game_id, name, usual, "
+                        "basis, win, listings, sales) VALUES ('2027-01-02T00:00:00Z', ?, ?, ?, ?, "
+                        "'sold', 'day', 5, ?)", [(1, 1001, "Patched Hat", 1_000_000, 100),
+                                                (2, 1002, "Crate Hat", 500_000, 100),
+                                                (3, 1003, "Quiet Hat", 50_000, 100)])
+        con.execute("INSERT INTO news (id, at, category, title) VALUES (1, '2026-12-30 16:00', "
+                    "'update', 'Patch Notes')")
+        con.execute("INSERT INTO news (id, at, category, title) VALUES (2, '2026-12-30 16:00', "
+                    "'sale', 'Cash Shop Update')")
+        con.execute("INSERT INTO news_items VALUES (1, 'Patched Hat')")
+        con.execute("INSERT INTO news_items VALUES (2, 'Crate Hat')")
+    got = screener.rows(con, now=datetime(2027, 1, 2, tzinfo=timezone.utc),
+                        app_cache=folder / "x.json", crates_cache=folder / "x.json",
+                        status_file=folder / "x.json")
+    check("busiest by mesos traded first", [r["name"] for r in got],
+          ["Patched Hat", "Crate Hat", "Quiet Hat"])
+    check("swing: patch news yes, Cash Shop post no, nothing no",
+          [r["swing"] for r in got], [True, False, False])
+    check("no 1-day column", "ch1" in got[0], False)
     con.close()
 
 print()

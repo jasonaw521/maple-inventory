@@ -13,9 +13,10 @@ from model import features
 
 STATUS_FILE = Path(__file__).resolve().parent / "model" / "out" / "status.json"
 BUSY = 300                        # the busiest items by mesos traded a week (price x sales)
-SWING_MOVE = 10.0                 # a 1-day move this big, or
-SWING_FORECAST = 8.0              # a 3-day forecast this big, makes a swing candidate
-NEWS_FRESH_DAYS = 3
+SWING_FORECAST = 8.0              # a 3 / 7 / 14-day forecast this big, or
+NEWS_FRESH_DAYS = 7               # update / event news naming it this recently: a swing candidate
+SWING_NEWS = ("update", "events")  # patch notes and events (not Cash Shop or maintenance)
+HORIZONS = (3, 7, 14)             # no 1-day swings (the user, Jan 2)
 
 
 def change(series, day, k):
@@ -53,10 +54,19 @@ def crate_text(name, crate_items, state, now):
     return "; ".join(bits)
 
 
+def trusted_horizons(path=STATUS_FILE):
+    """Horizons whose model passed the backtest (GO): only their forecasts flag swings."""
+    try:
+        status = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    return {int(h) for h, info in status.get("horizons", {}).items() if info.get("go")}
+
+
 def rows(con, owned_names=(), now=None, busy=BUSY, app_cache=features.APP_COZY_CACHE,
-         crates_cache=features.CRATES_CACHE):
-    """[{item_id, name, usual, sales, turnover, listings, sold, ch1, ch3, ch7, f3, f7, why,
-    crate, news, news_days, owned, swing}] for the busiest items in the newest Cozy snapshot
+         crates_cache=features.CRATES_CACHE, status_file=STATUS_FILE):
+    """[{item_id, name, usual, sales, turnover, listings, sold, ch3, ch7, ch14, f3, f7, f14,
+    why, crate, news, news_days, swing_news, owned, swing}] for the busiest items in the newest Cozy snapshot
     by mesos traded a week (usual x sales), busiest first."""
     now = now or datetime.now(timezone.utc)
     made = con.execute("SELECT MAX(made_at) FROM cozy_snapshots").fetchone()[0]
@@ -70,11 +80,15 @@ def rows(con, owned_names=(), now=None, busy=BUSY, app_cache=features.APP_COZY_C
     _, forecasts = latest_forecasts(con)
     crate_items, _ = features.load_crates(con, crates_cache)
     state = news.crate_state(con, now)
-    named = {}
-    for name, at, title in con.execute("SELECT ni.name, n.at, n.title FROM news_items ni JOIN "
-                                       "news n ON n.id = ni.news_id ORDER BY n.at"):
+    named, patch_named = {}, {}
+    for name, at, title, category in con.execute(
+            "SELECT ni.name, n.at, n.title, n.category FROM news_items ni JOIN news n "
+            "ON n.id = ni.news_id ORDER BY n.at"):
         named[name] = (at, title)
+        if category in SWING_NEWS:
+            patch_named[name] = (at, title)
     owned = set(owned_names)
+    trusted = trusted_horizons(status_file)
     out = []
     for item_id, game_id, name, usual, basis, listings, sales in snap:
         series = prices.get(item_id) or {}
@@ -83,21 +97,28 @@ def rows(con, owned_names=(), now=None, busy=BUSY, app_cache=features.APP_COZY_C
         mention = named.get(name)
         news_days = ((now.replace(tzinfo=None) - datetime.strptime(mention[0][:10], "%Y-%m-%d"))
                      .days if mention else None)
+        patch = patch_named.get(name)
+        patch_days = ((now.replace(tzinfo=None) - datetime.strptime(patch[0][:10], "%Y-%m-%d"))
+                      .days if patch else None)
         row = {"item_id": item_id, "game_id": game_id, "name": name, "usual": usual,
                "sales": sales, "turnover": (usual or 0) * (sales or 0),
                "listings": listings, "sold": basis == "sold",
-               "ch1": change(series, day, 1) if day else None,
                "ch3": change(series, day, 3) if day else None,
                "ch7": change(series, day, 7) if day else None,
+               "ch14": change(series, day, 14) if day else None,
                "f3": (f.get(3) or (None,))[0], "f7": (f.get(7) or (None,))[0],
-               "why": (f.get(7) or f.get(3) or (None, ""))[1],
+               "f14": (f.get(14) or (None,))[0],
+               "why": (f.get(7) or f.get(14) or f.get(3) or (None, ""))[1],
                "crate": crate_text(name, crate_items, state, now),
                "news": f"{mention[1]} ({mention[0][:10]})" if mention else "",
-               "news_days": news_days, "owned": name in owned}
+               "news_days": news_days,
+               "swing_news": f"{patch[1]} ({patch[0][:10]})"
+               if patch_days is not None and patch_days <= NEWS_FRESH_DAYS else "",
+               "owned": name in owned}
         row["swing"] = bool(
-            (row["ch1"] is not None and abs(row["ch1"]) >= SWING_MOVE)
-            or (row["f3"] is not None and abs(row["f3"]) >= SWING_FORECAST)
-            or (news_days is not None and news_days <= NEWS_FRESH_DAYS))
+            row["swing_news"]
+            or any(row[f"f{h}"] is not None and abs(row[f"f{h}"]) >= SWING_FORECAST
+                   for h in HORIZONS if h in trusted))
         out.append(row)
     return out
 

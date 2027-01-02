@@ -1377,8 +1377,8 @@ def refresh_market_tabs(state):
 
 
 # ---------- Market tab: the busiest items, owned or not ----------
-MARKET_COLUMNS = ["Item", "Usual", "Sales", "Mesos / week", "Listings", "1d", "3d", "7d", "Forecast 3d",
-                  "Forecast 7d", "Crate", "News", "Owned", "Why"]
+MARKET_COLUMNS = ["Item", "Usual", "Sales", "Mesos / week", "Listings", "3d", "7d", "14d",
+                  "Forecast 3d", "Forecast 7d", "Forecast 14d", "Crate", "News", "Owned", "Why"]
 MARKET_REFRESH_MS = 10 * 60 * 1000      # the collector writes in the background
 
 
@@ -1390,9 +1390,11 @@ def build_market_tab(state):
     w["market_search"] = QLineEdit()
     w["market_search"].setPlaceholderText("Search items")
     w["market_swing"] = QCheckBox("Swing candidates only")
-    w["market_swing"].setToolTip(f"Moved {screener.SWING_MOVE:.0f}%+ in a day, forecast to move "
-                                 f"{screener.SWING_FORECAST:.0f}%+ in 3 days, or named in news "
-                                 f"in the last {screener.NEWS_FRESH_DAYS} days.")
+    w["market_swing"].setToolTip(f"Named in patch notes or event news in the last "
+                                 f"{screener.NEWS_FRESH_DAYS} days, or forecast to move "
+                                 f"{screener.SWING_FORECAST:.0f}%+ over 3, 7 or 14 days (only "
+                                 "once that forecast has passed its backtest). 1-day moves "
+                                 "don't count.")
     w["market_not_owned"] = QCheckBox("Not owned only")
     watch = QPushButton("Watch selected")
     watch.setToolTip("Add the selected items to the Watchlist (Buy zone alerts).")
@@ -1458,15 +1460,17 @@ def refresh_market(state):
         name = text_item(row["name"])
         if row["swing"]:
             name.setForeground(QBrush(QColor(theme.GOLD)))
-            name.setToolTip("Swing candidate")
+            name.setToolTip("Swing candidate" + (f": in {row['swing_news']}"
+                                                 if row["swing_news"] else ": forecast"))
         cells = [name, number_item(row["usual"], "Cozy usual price (" +
                                    ("from sales" if row["sold"] else "from listings") + ")"),
                  number_item(row["sales"]),
                  number_item(row["turnover"], "Usual price x sales this week: how much "
                              "money moves through this item"),
                  number_item(row["listings"]),
-                 percent_item(row["ch1"]), percent_item(row["ch3"]), percent_item(row["ch7"]),
+                 percent_item(row["ch3"]), percent_item(row["ch7"]), percent_item(row["ch14"]),
                  percent_item(row["f3"], row["why"]), percent_item(row["f7"], row["why"]),
+                 percent_item(row["f14"], row["why"]),
                  text_item(row["crate"]), text_item(row["news"]),
                  text_item("yes" if row["owned"] else ""), text_item(row["why"])]
         for c, cell in enumerate(cells):

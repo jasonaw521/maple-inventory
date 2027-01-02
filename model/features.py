@@ -19,11 +19,11 @@ ROOT = Path(__file__).resolve().parent.parent
 APP_COZY_CACHE = ROOT / "cozy_cache.json"
 CRATES_CACHE = ROOT / "crates_cache.json"
 MIN_DAYS = 10                     # an item needs this many priced days to be used
-HORIZONS = (3, 7)
+HORIZONS = (3, 7, 14)              # days ahead; no 1-day swings (the user, Jan 2)
 
 # name, plain words (for reasons)
 FEATURES = [
-    ("r1", "1-day change"), ("r3", "3-day change"), ("r7", "7-day change"),
+    ("r3", "3-day change"), ("r7", "7-day change"),
     ("r14", "14-day change"), ("vol7", "how bumpy the price is"),
     ("range7", "where it sits in its 7-day range"), ("logp", "price level"),
     ("listings", "listings"), ("d_listings", "change in listings"),
@@ -175,7 +175,7 @@ def build(con, app_cache=APP_COZY_CACHE, crates_cache=CRATES_CACHE):
             patches = [x for x in patch_days if x <= d]
             mentions = [x for x in named_days if x <= d]
             week_ago = grid[max(t - 7, 0)]
-            rows.append([change(1), change(3), change(7), change(14), vol, rng, lp[t],
+            rows.append([change(3), change(7), change(14), vol, rng, lp[t],
                          math.log1p(listings) if listings is not None else math.nan, d_list,
                          math.log1p(sales) if sales is not None else math.nan,
                          sold if sold is not None else math.nan, *crate,

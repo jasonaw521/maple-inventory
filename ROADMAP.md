@@ -253,3 +253,6 @@ friends), packaging, CSV export (trivial, any time). Cozy Markets source: when t
   `model/out/report.md` (local only). Forecasts stay "experimental" until a horizon says GO.
 - **Market tab:** the 300 busiest items, owned or not: 1/3/7-day moves, 3/7-day forecasts with
   reasons, crate state, news, swing-candidate filter, Watch selected.
+- **No 1-day swings (Jan 2, the user's call):** horizons 3 / 7 / 14 days; Market tab 3d/7d/14d
+  moves and forecasts; swing candidates come from patch / event news in the last 7 days (and
+  forecasts only once their horizon passes the backtest).

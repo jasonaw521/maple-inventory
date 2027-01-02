@@ -182,7 +182,7 @@ def forecast(con, data, best, made_at):
 
 
 def event_study(con, data, crates_cache=features.CRATES_CACHE):
-    """[(event, n, mean % after 1, 3, 7 days)]: price moves of the items involved, from
+    """[(event, n, mean % after 3, 7, 14 days)]: price moves of the items involved, from
     the day before each event."""
     names = data["names"]
     by_item = {}
@@ -211,26 +211,26 @@ def event_study(con, data, crates_cache=features.CRATES_CACHE):
             series = by_item.get(item) or {}
             if before not in series:
                 continue
-            for k in (1, 3, 7):
+            for k in (3, 7, 14):
                 after = (start + timedelta(days=k)).strftime("%Y-%m-%d")
                 if after in series:
                     table.setdefault((kind, k), []).append(series[after] - series[before])
     out = []
     for kind in sorted({k for k, _ in table}):
-        moves = [table.get((kind, k), []) for k in (1, 3, 7)]
+        moves = [table.get((kind, k), []) for k in (3, 7, 14)]
         out.append((kind, max(len(m) for m in moves),
                     *[(math.exp(np.mean(m)) - 1) * 100 if m else math.nan for m in moves]))
     return out
 
 
 def movers(con, data, limit=15):
-    """Busiest items (most sales in the newest snapshot) with their latest 1/3/7-day
-    moves: the short-swing watch list."""
+    """Busiest items (most mesos traded in the newest snapshot) with their latest
+    3/7/14-day moves: the swing watch list."""
     made = con.execute("SELECT MAX(made_at) FROM cozy_snapshots").fetchone()[0]
     if not made:
         return []
     rows = con.execute("SELECT item_id, name, usual, sales, listings FROM cozy_snapshots "
-                       "WHERE made_at = ? AND sales IS NOT NULL ORDER BY sales DESC LIMIT ?",
+                       "WHERE made_at = ? AND sales IS NOT NULL ORDER BY usual * sales DESC LIMIT ?",
                        (made, limit)).fetchall()
     latest = {}
     for i, item in enumerate(data["items"]):
@@ -241,7 +241,7 @@ def movers(con, data, limit=15):
         get = (lambda f: (math.exp(data["rows"][i, features.COL[f]]) - 1) * 100
                if i is not None and not math.isnan(data["rows"][i, features.COL[f]])
                else math.nan)
-        out.append((name, usual, sales, listings, get("r1"), get("r3"), get("r7")))
+        out.append((name, usual, sales, listings, get("r3"), get("r7"), get("r14")))
     return out
 
 
@@ -266,10 +266,10 @@ def report_text(data, results, verdicts, events, busy, written, made_at):
                          f" | {pct(s['hit'] * 100 if s['trades'] else math.nan).lstrip('+')} |")
         lines.append("")
     lines += ["## Around news (average price move of the items involved)", "",
-              "| Event | Item-events | After 1 day | 3 days | 7 days |", "|---|---|---|---|---|"]
+              "| Event | Item-events | After 3 days | 7 days | 14 days |", "|---|---|---|---|---|"]
     lines += [f"| {k} | {n} | {pct(a)} | {pct(b)} | {pct(c)} |" for k, n, a, b, c in events]
-    lines += ["", "## Busiest items now (short-swing watch)", "",
-              "| Item | Usual | Sales | Listings | 1d | 3d | 7d |", "|---|---|---|---|---|---|---|"]
+    lines += ["", "## Busiest items now (swing watch, by mesos traded)", "",
+              "| Item | Usual | Sales | Listings | 3d | 7d | 14d |", "|---|---|---|---|---|---|---|"]
     lines += [f"| {n} | {u:,.0f} | {s} | {li} | {pct(a)} | {pct(b)} | {pct(c)} |"
               for n, u, s, li, a, b, c in busy if u]
     lines += ["", f"Forecast rows written: {written}. Forecasts are experimental until a "
